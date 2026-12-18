@@ -318,7 +318,7 @@ const Engine = (() => {
     for (let i = 0; i < mix.length; i++) {
       const line = clamp(0, c.policy?.budget ?? 100, +m + Math.round(shifts[i] * scale)),
         delta = x - line;
-      v += mix[i] * (delta > 0 ? 1 : delta === 0 ? 0.4 : 0);
+      v += mix[i] * (delta > 0 ? 1 : 0);
     }
     const tail =
       Math.max(0, Math.min(c.policy?.budget ?? 100, +m + Math.round(6 * scale) + 1) - x) /

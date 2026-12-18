@@ -14,14 +14,14 @@ try{
     [IO.Directory]::CreateDirectory($testPath)|Out-Null
     $env:TEMP=$env:TMP=$testPath
     if($Browser){
-        node tests/ui.cjs dist/Quill-1.1.0-Offline.html
+        node tests/ui.cjs dist/Quill-1.2.0-Offline.html
         if($LASTEXITCODE){throw '浏览器交互测试失败'}
-        node tests/school-ui.cjs dist/Quill-1.1.0-Offline.html
+        node tests/school-ui.cjs dist/Quill-1.2.0-Offline.html
         if($LASTEXITCODE){throw '跨校导入与规则界面测试失败'}
     }
     if(!$WebOnly){
         & "$PSScriptRoot/check-access.ps1" -TestPath $testPath
-        $setup=Join-Path $project 'dist/Quill-1.1.0-Setup-x64.exe'
+        $setup=Join-Path $project 'dist/Quill-1.2.0-Setup-x64.exe'
         $proc=Start-Process -FilePath $setup -ArgumentList '--self-test' -WorkingDirectory (Split-Path $setup) -WindowStyle Hidden -PassThru
         if(!$proc.WaitForExit(85000)){throw '安装包自检超时'}
         if($proc.ExitCode -ne 0){throw "安装包自检未通过，代码 $($proc.ExitCode)。详见 $testPath"}

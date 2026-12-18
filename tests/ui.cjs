@@ -135,6 +135,9 @@ function workbook() {
     a.equal(await read(), null);
     await act('demo');
     await nav('bid');
+    await pg.locator('.bid-entry details summary').first().click();
+    await includes('main', '其中同师记录里');
+    await includes('main', '压线仍有风险');
     await includes('main', '还差');
     await act('fallback');
     await act('apply-edits');

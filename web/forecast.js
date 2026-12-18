@@ -55,7 +55,7 @@ const Forecast = (() => {
       priorWin = seats.length ? q(seats, 0.5) : null;
     const m = +r.capacity;
     // 去年实际中选不是去年容量。仅对确知容量改变带来的紧张程度做有限调整。
-    const ratio = m > 0 && priorWin ? E.clamp(-0.25, 0.4, Math.log(priorWin / m)) : 0;
+    const ratio = Number.isFinite(m) && m > 0 && priorWin ? E.clamp(0, 0.4, Math.log(priorWin / m)) : 0;
     const capacityEffect = ratio * (1 + Math.sqrt(blend)) * 1.35;
     const centerLine = cap(blend + capacityEffect);
     const width = Math.max(
@@ -67,14 +67,9 @@ const Forecast = (() => {
       width * (direct.length ? 0.68 : 1) + (all.length ? 0 : 4) + Math.max(0, Math.sqrt(centerLine) * 0.42);
     const low = cap(centerLine - spread),
       high = cap(centerLine + spread);
-    const scenarios = [
-      low,
-      centerLine,
-      cap(centerLine + 1),
-      cap(centerLine + Math.max(2, spread * 0.55)),
-      high,
-      cap(centerLine + spread * 1.6 + 1),
-    ];
+    const empirical = manual
+      ? { scenarios: [centerLine] }
+      : distribution(dist, direct, v => cap(v + capacityEffect));
     return {
       central: centerLine,
       low,
@@ -86,37 +81,74 @@ const Forecast = (() => {
       strength: !same.length || direct.length < 2 ? '低' : '中',
       priorWin,
       capacityEffect: E.round(capacityEffect),
-      scenarios,
+      ...empirical,
+      courseStress: manual ? null : cap(q(dist, 0.8) + capacityEffect),
+    };
+  }
+  // 同课各班共占一份，同师每班额外占一份，不将加权记录算作新增样本。
+  function distribution(dist, same, adjust) {
+    const bins = new Map();
+    function add(v, weight) {
+      const k = adjust(v);
+      bins.set(k, (bins.get(k) || 0) + weight);
+    }
+    for (const v of dist) add(v, 1 / dist.length);
+    for (const v of same) add(v, 1);
+    const scenarios = [...bins.keys()].sort((a, b) => a - b);
+    return { scenarios, mass: scenarios.map(v => bins.get(v) / (same.length + 1)) };
+  }
+  function quantile(f, tau) {
+    if (!f?.mass?.length) return null;
+    let cumulative = 0;
+    for (let i = 0; i < f.mass.length; i++) {
+      cumulative += f.mass[i];
+      if (cumulative + 1e-12 >= tau) return f.scenarios[i];
+    }
+    return f.scenarios.at(-1);
+  }
+  function guard(r, mode = r.mode || 'balanced') {
+    const rule = windowRule(r);
+    if (rule.level === 'flex' || mode === 'edge' ||
+        !(r.must || r.pref === 'keep' || rule.level === 'last')) return null;
+    return quantile(r.forecast, mode === 'strict' ? 0.8 : 2 / 3);
+  }
+  // 预先累计尾部质量和折算系数。避免在大预算下对每个出分重扫全部记录。
+  function scorer(row, mode) {
+    const f = row.forecast, lines = f?.scenarios;
+    if (!lines?.length) return () => null;
+    const n = lines.length, margin = Math.max(1, row.policy?.margin ?? 1);
+    const total = new Float64Array(n + 1), ratio = new Float64Array(n + 1),
+      tail = new Float64Array(n + 1);
+    for (let i = n - 1; i >= 0; i--) {
+      const w = f.mass?.[i] ?? 1 / n;
+      total[i] = total[i + 1] + w;
+      ratio[i] = ratio[i + 1] + w / (lines[i] + margin);
+      const part = Math.min(w, Math.max(0, 0.2 - total[i + 1]));
+      tail[i] = tail[i + 1] + part / (lines[i] + margin);
+    }
+    function firstAtLeast(x) {
+      let lo = 0, hi = n;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (lines[mid] < x) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+    const weight = mode === 'strict' ? 1.2 : mode === 'edge' ? 0.22 : 0.6;
+    const safety = row.guardLine, base = row.forecastMin ?? row.min ?? f.central;
+    return x => {
+      const hit = 1 - total[firstAtLeast(x)];
+      const j = firstAtLeast(x - margin + 1);
+      const loss = total[j] - x * ratio[j];
+      const worst = Math.min(0.2, total[j]) - x * tail[j];
+      const gap = E.validPoint(safety) ? Math.max(0, 1 - x / (safety + margin)) : 0;
+      const buffer = 1 / Math.max(1, x - base);
+      return E.priority(row) * (4 * hit - 0.35 * loss - weight * worst / 0.2 - gap - buffer);
     };
   }
   function riskUtility(row, x, mode) {
-    const scen = row.forecast?.scenarios;
-    if (!scen?.length) return null;
-    const w =
-      mode === 'edge'
-        ? [0.1, 0.61, 0.18, 0.07, 0.03, 0.01]
-        : mode === 'strict'
-          ? [0.04, 0.16, 0.19, 0.2, 0.25, 0.16]
-          : [0.09, 0.31, 0.23, 0.19, 0.12, 0.06];
-    let hit = 0,
-      loss = 0,
-      tail = 0,
-      remaining = 0.2;
-    for (let i = scen.length - 1; i >= 0; i--) {
-      const short =
-        Math.max(0, Math.min(row.policy?.cap ?? 100, scen[i] + (row.policy?.margin ?? 1)) - x) /
-        Math.max(1, scen[i] + 1);
-      hit += w[i] * (x > scen[i] ? 1 : x === scen[i] ? 0.4 : 0);
-      loss += w[i] * short;
-      const part = Math.min(remaining, w[i]);
-      tail += part * short;
-      remaining -= part;
-    }
-    // 最差 20% 情景的条件尾部期望（离散 CVaR），与平均缺口共同计入。
-    const tailWeight = mode === 'strict' ? 1.2 : mode === 'edge' ? 0.22 : 0.6;
-    let u = 4 * hit - 0.35 * loss - (tailWeight * tail) / 0.2;
-    u += 0.026 * (1 + 0.45 * Math.sqrt(row.min)) * Math.log1p(x);
-    return E.priority(row) * u;
+    return scorer(row, mode)(x);
   }
   function windowRule(r) {
     // t 为本次规划学期，terms 是个人计划列出的学期。缺少窗口信息不擅自判为最后一次。
@@ -157,9 +189,12 @@ const Forecast = (() => {
       base = known ? +line : 0;
     // 普通通识和可后选的课最多比预测高一分。无样本的灵活选修只留 1 分。
     // 紧迫班按本课波动范围多留 1 至 10 分。锁分由用户明确指定，独占预算需主动指定。
+    const guardLine = guard(row, mode);
+    const stress = mode === 'edge' ? base : (f?.courseStress ?? base);
+    const upper = Math.max(f?.high ?? base, (guardLine ?? base) + 1, stress + 1);
     const pad =
       rule.level === 'last' && known
-        ? Math.max(1, Math.min(10, Math.ceil((f.high ?? base) - base)))
+        ? Math.max(1, Math.min(10, Math.ceil(upper - base)))
         : rule.extra;
     const cap = row.policy?.cap ?? 100,
       step = row.policy?.step ?? 1,
@@ -179,6 +214,7 @@ const Forecast = (() => {
     const r = {
       ...row,
       mode,
+      guardLine,
       oldMin: old,
       min: known ? line : old,
       protected: row.pref === 'keep',
@@ -187,7 +223,7 @@ const Forecast = (() => {
       urgentBid: rule.level === 'last',
     };
     if (!known) return r;
-    r.utilityAt = (i) => riskUtility(r, i, mode);
+    r.utilityAt = scorer(r, mode);
     return r;
   }
   function solve(rows, mode = 'balanced', split = true, budget = 100) {
@@ -339,6 +375,8 @@ const Forecast = (() => {
     ceiling,
     protectLine,
     windowRule,
+    quantile,
+    guard,
     riskUtility,
     q,
   };

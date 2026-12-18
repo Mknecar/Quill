@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 $build=Join-Path $project 'build'
 $dist=Join-Path $project 'dist'
-$version='1.1.0'
+$version='1.2.0'
 $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
 function Invoke-Compiler([string[]]$Parameters){

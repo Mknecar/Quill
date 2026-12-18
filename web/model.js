@@ -250,17 +250,19 @@ const Model = (() => {
       const outside = bid && E.present(r.enteredMin) && r.enteredMin > policy.budget;
       const x = { ...r, policy, enteredMin: bid && !outside ? r.enteredMin : null };
       const f = F.predict(x, outside ? [] : list);
-      const exact = list.find(
+      const exact = list.filter(
         (h) =>
           r.teacher &&
           r.section &&
           E.teacherKey(h.teacher) === E.teacherKey(r.teacher) &&
           h.section === r.section
-      );
+      ).sort((a, b) => b.min - a.min)[0];
       return {
         ...x,
         mode: db.profile.mode,
         forecast: f,
+        // 保留原始班次作对照，内部的加权档位不算新增样本。
+        evidence: f.mass ? list : [],
         ref: !!exact,
         min: outside ? null : (x.enteredMin ?? exact?.min ?? null),
         referenceWarning: outside

@@ -282,3 +282,31 @@ test('输入规模较大时仍能去重、合并并给出完整预览', () => {
   a.equal(M.progress(x).groups.filter((g) => g.list.length > 0).length, 12);
   a.equal(M.progress(x).groups[0].remain, 5);
 });
+
+test('历史分布保留零与满分，手录单值和无记录均不补造样本', () => {
+  const row = { code: 'TEST', teacher: '甲', must: true, t: 4, terms: [4] };
+  const history = [0, 1, 10, 100].map((min, i) => ({
+    code: 'TEST', teacher: i === 0 ? '甲' : '乙', min, count: 20
+  }));
+  const f = F.predict(row, history);
+  a.deepEqual(f.scenarios, [0, 1, 10, 100]);
+  a.deepEqual(f.mass, [0.625, 0.125, 0.125, 0.125]);
+  a.equal(F.guard({ ...row, forecast: f }), 1);
+  a.equal(F.guard({ ...row, forecast: f }, 'strict'), 10);
+  a.equal(F.guard({ ...row, forecast: f }, 'edge'), null);
+  a.equal(F.predict({ ...row, enteredMin: 0 }, history).mass, undefined);
+  a.ok(F.predict(row, []).unpriced);
+  a.equal(F.predict({ ...row, capacity: 50 }, history).central, f.central);
+});
+test('加速的尾部评分与逐档计算一致，自定义步长和目标余量不影响严格过线判定', () => {
+  const row = { code: 'X', t: 2, terms: [2, 4], policy: { cap: 300, budget: 300, floor: 0, step: 5, margin: 5 } };
+  const history = [0, 20, 50, 50, 90, 100, 300].map(min => ({ code: 'X', min }));
+  const r = F.prepare({ ...row, forecast: F.predict(row, history) });
+  for (let x = 0; x <= 300; x += 5) {
+    const losses = history.map(h => Math.max(0, 1 - x / (h.min + 5))).reverse();
+    const tail = (losses[0] + 0.4 * losses[1]) / 1.4;
+    const score = 4 * history.filter(h => x > h.min).length / 7 - 0.35 * E.sum(losses) / 7
+      - 0.6 * tail - 1 / Math.max(1, x - r.min);
+    a.ok(Math.abs(r.utilityAt(x) - E.priority(r) * score) < 1e-9);
+  }
+});

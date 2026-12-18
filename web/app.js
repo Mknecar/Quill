@@ -731,7 +731,7 @@
                   (E.present(r.lock) ? chip('已锁定') : '') +
                   '</div><p>' +
                   h([r.teacher, r.section, m, r.referenceWarning].filter(Boolean).join(' · ')) +
-                  '</p></div><div class="points"><strong>' +
+                  '</p>' + bidEvidence(r) + '</div><div class="points"><strong>' +
                   r.points +
                   ' <small>分</small></strong><small class="' +
                   (r.margin !== null && r.margin <= 0 ? 'warn-text' : '') +
@@ -830,6 +830,28 @@
         ? '<section class="card pad gap"><h2>怎样看这些分数</h2><p class="text">参考来自同课历史或手填值。优先保护必保教师、必修和最后计划学期。可延期选修按设置的目标加分和步长分配。要求用完时可能多投。不同学期的预算若变化，请先核对历史权重是否可比。</p><p class="text">同分也可能落选。所有建议只保存在本机，请在学校官网核对并自行提交。</p></section>'
         : '')
     );
+  }
+  function bidEvidence(r) {
+    if (!r.evidence?.length) return '';
+    const x = r.points, key = E.teacherKey(r.teacher);
+    const same = key ? r.evidence.filter(v => E.teacherKey(v.teacher) === key) : [];
+    const tally = rows => {
+      const above = rows.filter(v => x > v.min).length, tie = rows.filter(v => x === v.min).length;
+      return '超过 ' + above + ' 班，压线 ' + tie + ' 班，低于 ' + (rows.length - above - tie) + ' 班';
+    };
+    const peak = same.reduce((v, o) => Math.max(v, o.min), -1);
+    const risk = Math.max(peak, r.guardLine ?? -1);
+    const step = r.policy.step;
+    const need = (Math.floor(risk / step) + 1) * step;
+    let note = '';
+    if (x <= risk) {
+      note = (peak === risk ? '同师历史最高门槛 ' : '高位情景 ') + risk + ' 分，' +
+        (need > r.policy.cap ? '单门上限内无法严格超过' : '按步长还需 ' + (need - x) + ' 分才能超过');
+    } else if (!same.length) note = '缺少同师记录，其他老师的热度可能不同';
+    return (note ? '<p class="warn-text">' + h(note) + '</p>' : '') +
+      '<details><summary style="cursor:pointer">用建议分对照历史</summary><p>同课记录中，' +
+      tally(r.evidence) + '。' + (same.length ? '其中同师记录里，' + tally(same) + '。' : '') +
+      '压线仍有风险，班次数不代表本轮中选率。</p></details>';
   }
   function progress() {
     const s = M.progress(db),
@@ -1013,7 +1035,7 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.1.0 · 独立开发的个人规划工具',
+        'Quill · 1.2.0 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
       '<section class="card pad">' +
@@ -1079,7 +1101,7 @@
         ],
         [
           '预测从哪里来？',
-          '同课程的历史门槛提供基准，同教师记录更优先。容量变化仅做有界调整。比较多个上浮情景下的缺口，再按整分预算分配。情景值没有统计置信保证，无法预知本轮落选线。',
+          '同课程的历史门槛提供基准，同教师记录更优先。仅在容量低于同师历史中选人数中位数时上调压力。按历史分布比较高位缺口和最差两成情景，压线不算严格超过。情景值没有统计置信保证，无法预知本轮落选线。',
         ],
         [
           '为什么毕业进度和学校有差别？',
