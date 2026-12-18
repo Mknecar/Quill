@@ -12,15 +12,21 @@
 
 你也可以拿它把课排一遍，看看还差多少学分、哪两门撞了、哪些平台根本不用投分。至于我那八门课的经历，大家看个乐子就行，别亲自复刻了。
 
-## 1.2.0 更新
+## 1.3.0 更新
+
+Windows 桌面版开始自动检查新版本。用旧版的同学需要手动升这一次。先到「本机资料」导出备份，退出旧版，再用下面的安装包更新。
+
+以后启动时会在后台查询 GitHub 正式版，保持打开也会定期检查。看到新版提示后，点「下载更新」选保存目录。下载并核对 SHA-256 后，退出旧版再运行安装包。便携版会下载便携 ZIP，解压到新文件夹即可。可在「使用指南」关闭自动检查或手动检查。离线单页不联网，换文件前先备份。
+
+### 1.2.0 投分改进
 
 「投分建议」里点「用建议分对照历史」，看看哪些班能超过、哪些刚好压线。重要课程会提醒高位风险，缺少历史的课程只预留预算。锁分、步长、平台上限和独占规则照旧。
 
 ## 先下哪个？
 
-用 Windows 电脑的同学，直接下 **[Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.2.0/Quill-1.2.0-Setup-x64.exe)**，双击「安装并打开」。安装包未签名。如果 Windows 拦截，保留系统保护，改用下面的免安装单页。想先试试就点「体验示例」，随便折腾，退出就清空。
+用 Windows 电脑的同学，直接下 **[Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.3.0/Quill-1.3.0-Setup-x64.exe)**，双击「安装并打开」。安装包未签名。如果 Windows 拦截，保留系统保护，改用下面的免安装单页。想先试试就点「体验示例」，随便折腾，退出就清空。
 
-[全部下载和校验值](https://github.com/Mknecar/Quill/releases/latest) · [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.2.0/Quill-1.2.0-Offline.html) · [使用说明](docs/quickstart.md)
+[全部下载和校验值](https://github.com/Mknecar/Quill/releases/latest) · [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.3.0/Quill-1.3.0-Offline.html) · [使用说明](docs/quickstart.md)
 
 ![用虚构学校演示，两个平台共用分数，另两个分别抽签和填志愿](docs/school.png)
 
@@ -43,9 +49,9 @@
 
 | 文件 | 怎么用 |
 | --- | --- |
-| `Quill-1.2.0-Setup-x64.exe` | Windows 10/11 x64。更新前建议备份，退出旧版后运行安装包。 |
-| `Quill-1.2.0-Portable-x64.zip` | 完整解压，双击 `Quill.exe`。和安装版共用当前 Windows 用户的规划。 |
-| `Quill-1.2.0-Offline.html` | 保存到固定位置，用新版 Edge 或 Chrome 打开。只支持手动导入，独立保存资料。 |
+| `Quill-1.3.0-Setup-x64.exe` | Windows 10/11 x64。更新前建议备份，退出旧版后运行安装包。 |
+| `Quill-1.3.0-Portable-x64.zip` | 完整解压，双击 `Quill.exe`。和安装版共用当前 Windows 用户的规划。 |
+| `Quill-1.3.0-Offline.html` | 保存到固定位置，用新版 Edge 或 Chrome 打开。只支持手动导入，独立保存资料。 |
 
 桌面版使用 .NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。无需开发工具或 API 密钥。安装包未做发布者代码签名，请核实下载来源和校验值。
 

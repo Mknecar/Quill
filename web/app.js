@@ -197,6 +197,71 @@
     pending = fn;
     dialog(title, body, cancel + b('confirm', button, '', danger ? 'danger' : 'primary'));
   }
+  // 更新设置与选课资料分开保存。仅桌面宿主发来就绪消息后启用。
+  const updateKey = 'quill.public.update.v1';
+  let updateReady = false, updateAuto = true, updateNext = 0, updateHidden = false;
+  let updateInfo = { status: 'ready', version: '' };
+  function saveUpdate() {
+    try { localStorage.setItem(updateKey, JSON.stringify({ auto: updateAuto, next: updateInfo.version ? 0 : updateNext })); }
+    catch { toast('更新偏好本次有效，未能保存'); }
+  }
+  function checkWhenDue() {
+    if (updateReady && updateAuto && Date.now() >= updateNext &&
+        !['checking','downloading'].includes(updateInfo.status))
+      native.postMessage('quill-check');
+  }
+  function updateBanner() {
+    if (!updateReady || updateHidden || !updateInfo.version) return '';
+    const busy = ['checking','downloading'].includes(updateInfo.status);
+    const label = updateInfo.status === 'saved' ? '已下载并校验，请备份后退出旧版再升级' :
+      updateInfo.status === 'failed' ? '下载或校验失败，请检查网络和保存位置' :
+      busy ? '正在处理…' : '有新版可用';
+    return '<div class="notice-bar">Quill ' + h(updateInfo.version) + ' · ' + label +
+      (!busy && updateInfo.status !== 'saved' ? b('quill-download','下载更新','download','link') : '') +
+      b('quill-hide','稍后','','link') + '</div>';
+  }
+  function updateControls() {
+    if (!updateReady) return '';
+    const status = { ready:'', checking:'正在检查…', current:'已是最新正式版', error:'暂时无法检查，请稍后重试',
+      available:'发现新版 ' + updateInfo.version, downloading:'正在下载…', saved:'文件已校验并保存',
+      failed:'下载或校验失败，请检查网络或保存目录' }[updateInfo.status];
+    return '<section class="card pad gap"><h2>软件更新</h2><p class="text">' +
+      (updateAuto ? '每天自动检查一次' : '已关闭自动检查') +
+      ' · 只查询 GitHub 公开版本，不上传课程。下载前由你确认。</p><div class="row wrap compact">' +
+      b('quill-check','检查更新','','tint') + b('quill-toggle',updateAuto?'关闭自动检查':'启用自动检查','','ghost') +
+      '<span role="status">' + h(status) + '</span></div></section>';
+  }
+  function paintUpdate() {
+    const banner = $('#version-banner'), controls = $('#version-controls');
+    if (banner) banner.innerHTML = updateBanner();
+    if (controls) controls.innerHTML = updateControls();
+  }
+  if (native) native.addEventListener('message', evt => {
+    const info = evt.data;
+    if (info?.type !== 'quill-update') return;
+    if (info.status === 'ready') {
+      if (updateReady) return;
+      updateReady = true;
+      try {
+        const old = JSON.parse(localStorage.getItem(updateKey));
+        updateAuto = old?.auto !== false;
+        if (Number.isFinite(old?.next)) updateNext = Math.min(old.next, Date.now()+86400000);
+      } catch {}
+      setInterval(checkWhenDue, 3600000);
+      checkWhenDue();
+    } else {
+      const previousVersion = updateInfo.version;
+      updateInfo = info;
+      if (info.status === 'current' || info.status === 'available') {
+        if (info.version && info.version !== previousVersion) updateHidden = false;
+        updateNext = Date.now() + 86400000;
+        saveUpdate();
+      }
+      if (info.status === 'error') updateNext = Date.now() + 3600000;
+      if (info.status === 'failed' || info.status === 'saved') updateHidden = false;
+    }
+    paintUpdate();
+  });
   function render() {
     tabs.bid = R.get(p()).platforms.some(R.isBid) ? '投分建议' : '选课安排';
     const nav = (k) =>
@@ -245,6 +310,7 @@
       b('import', '导入课程', 'import', 'primary') +
       '</div>';
     $('#banner').innerHTML =
+      '<div id="version-banner">' + updateBanner() + '</div>' +
       portalUI.banner() +
       (demo
         ? '<div class="notice-bar">示例模式 · 全部资料均为虚构，退出后清空。' +
@@ -1035,9 +1101,10 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.2.0 · 独立开发的个人规划工具',
+        'Quill · 1.3.0 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
+      '<div id="version-controls">' + updateControls() + '</div>' +
       '<section class="card pad">' +
       helpItem(
         1,
@@ -2044,6 +2111,15 @@
     try {
       if (portalUI.action(d.act, d, el)) return;
       switch (d.act) {
+        case 'quill-toggle':
+          if (!updateReady) return;
+          updateAuto = !updateAuto; saveUpdate(); paintUpdate(); checkWhenDue(); return;
+        case 'quill-check':
+        case 'quill-download':
+          if (!updateReady) return;
+          updateHidden = false; paintUpdate(); native.postMessage(d.act); return;
+        case 'quill-hide':
+          updateHidden = true; paintUpdate(); return;
         case 'nav':
           navigate(d.tab);
           break;

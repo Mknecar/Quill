@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 $build=Join-Path $project 'build'
 $dist=Join-Path $project 'dist'
-$version='1.2.0'
+$version='1.3.0'
 $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
 function Invoke-Compiler([string[]]$Parameters){
@@ -51,7 +51,7 @@ try{
     Copy-Item -LiteralPath 'native\guide.txt' -Destination "$payload/guide.txt"
     Copy-Item -LiteralPath "$build/index.html" -Destination "$payload/app/index.html"
     $common=@('/nologo','/utf8output','/target:winexe','/platform:x64','/optimize+','/codepage:65001','/win32icon:native\mark.ico','/win32manifest:native\app.manifest','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Core.dll')
-    Invoke-Compiler @("/out:$payload/Quill.exe","/r:$payload/Microsoft.Web.WebView2.Core.dll","/r:$payload/Microsoft.Web.WebView2.WinForms.dll","/resource:$build/reader.js,reader.js",'native\common.cs','native\Host.cs','native\Access.cs','native\School.cs')
+    Invoke-Compiler @("/out:$payload/Quill.exe","/r:$payload/Microsoft.Web.WebView2.Core.dll","/r:$payload/Microsoft.Web.WebView2.WinForms.dll","/resource:$build/reader.js,reader.js",'native\common.cs','native\Host.cs','native\Updates.cs','/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll','native\Access.cs','native\School.cs')
     $zip="$run/payload.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($payload,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
     Copy-Item -LiteralPath $zip -Destination "$dist/Quill-$version-Portable-x64.zip"

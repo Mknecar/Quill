@@ -15,6 +15,7 @@ namespace Quill {
         readonly Timer timeout;
         WebView2 web;
         School school;
+        Updates updates;
         bool requesting;
         bool stopped,ready;
         int stage;
@@ -101,7 +102,11 @@ namespace Quill {
                         string loaded=await core.ExecuteScriptAsync("!!document.querySelector('#view h1')&&!!document.querySelector('#side nav')");
                         if(loaded!="true"){Problem("本地页面没有加载完整。");return;}
                         ready=true;web.BringToFront();loading.Hide();
-                        if(!test){timeout.Stop();web.Focus();Result=0;return;}
+                        if(!test){
+                            timeout.Stop();web.Focus();Result=0;
+                            if(updates==null)updates=new Updates(this,Send);
+                            updates.Status("ready");return;
+                        }
                         stage=3;
                         string result=await core.ExecuteScriptAsync(@"(()=>{
                           if(!document.querySelector('#view .hero')||!window.chrome.webview||localStorage.length)return false;
@@ -148,6 +153,8 @@ namespace Quill {
             if(test||e.Source!=Home||web.CoreWebView2.Source!=Home)return;
             string msg;
             try{msg=e.TryGetWebMessageAsString();}catch{return;}
+            if(msg=="quill-check"){if(updates!=null)updates.Check();return;}
+            if(msg=="quill-download"){if(updates!=null)updates.Download();return;}
             if(msg=="revoke-school"){
                 if(school!=null&&!school.IsDisposed)school.End();
                 Session();return;

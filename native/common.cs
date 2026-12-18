@@ -7,13 +7,13 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCompany("Quill contributors")]
 [assembly: AssemblyProduct("Quill")]
 [assembly: AssemblyCopyright("Copyright 2026 Quill contributors")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 [assembly: ComVisible(false)]
 namespace Quill {
     internal static class Ui {
         public const string Name="Quill";
-        public const string Version="1.2.0";
+        public const string Version="1.3.0";
         public static readonly Color Blue=Color.FromArgb(28,87,220);
         public static readonly Color Ink=Color.FromArgb(17,43,83);
         public static readonly Color Soft=Color.FromArgb(242,247,255);

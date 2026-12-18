@@ -19,6 +19,8 @@ $files=@(
     'native/common.cs'
     'native/guide.txt'
     'native/Host.cs'
+    'native/Updates.cs'
+    'tests/UpdateCheck.cs'
     'native/Install.cs'
     'native/School.cs'
     'native/Access.cs'
