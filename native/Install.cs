@@ -21,7 +21,10 @@ namespace Quill {
             "WebView2Loader.dll","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2-LICENSE.txt"};
         readonly bool test;
         readonly string desktop,programs;
-        internal readonly string Target;
+        readonly string sandbox;
+        string previous, previousData;
+        internal string Target {get;private set;}
+        internal string Data {get;private set;}
         internal string Launcher {get{return At("Quill.exe");}}
         internal string Uninstaller {get{return At(Maintenance);}}
         internal string DesktopLink {get{return Path.Combine(desktop,Ui.Name+".lnk");}}
@@ -30,14 +33,17 @@ namespace Quill {
         internal string Warning="";
         internal Installation(string sandbox) {
             test=sandbox!=null;
+            this.sandbox=sandbox;
+            var dirs=StoragePaths.Current(sandbox);
+            previous=Target=dirs[0];previousData=Data=dirs[1];
             if(test) {
-                Target=Path.Combine(sandbox,"Programs","QuillPlanner");
+
                 desktop=Path.Combine(sandbox,"TestDesktop");
                 programs=Path.Combine(sandbox,"TestMenu");
             }else{
                 string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 if(String.IsNullOrEmpty(local))throw new IOException("无法定位当前用户的应用目录。");
-                Target=Path.Combine(local,"Programs","QuillPlanner");
+
                 desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 programs=Environment.GetFolderPath(Environment.SpecialFolder.Programs);
             }
@@ -152,7 +158,8 @@ namespace Quill {
             try{
                 dynamic link=host.CreateShortcut(path);
                 try{
-                    if(File.Exists(path)&&!String.Equals((string)link.TargetPath,Launcher,StringComparison.OrdinalIgnoreCase)){
+                    if(File.Exists(path)&&!String.Equals((string)link.TargetPath,Launcher,StringComparison.OrdinalIgnoreCase)&&
+                       !String.Equals((string)link.TargetPath,Path.Combine(previous,"Quill.exe"),StringComparison.OrdinalIgnoreCase)){
                         Warning="已有同名快捷方式，已保留原文件。";return;
                     }
                     if(create){
@@ -185,13 +192,46 @@ namespace Quill {
                 Registry.CurrentUser.DeleteSubKey(Key,false);
             }
         }
-        internal void Apply(bool remove,bool desk){
+        internal void Apply(bool remove,bool desk){Apply(remove,desk,Target,Data);}
+        internal void Apply(bool remove,bool desk,string program,string data){
             Warning="";
-            Swap(remove);
+            string config=StoragePaths.Config(sandbox),dir=Path.GetDirectoryName(config);
+            Locations.Writable(dir);
+            FileStream guard;
+            try{guard=new FileStream(Path.Combine(dir,"session.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+            catch(IOException){throw new IOException("请先退出所有打开的 Quill 窗口和其他安装程序，再重试。");}
+            using(guard){
+                string[] now=StoragePaths.Current(sandbox);
+                if(!Locations.Same(previous,now[0])||!Locations.Same(previousData,now[1]))throw new IOException("位置已更改，请重新打开安装包。");
+                if(remove){Swap(true);}
+                else {
+                    program=Locations.Clean(program);data=Locations.Clean(data);
+                    Locations.Check(program,data,previous,previousData);
+                    if(Locations.Overlap(program,dir)||Locations.Overlap(program,data+"-School")||
+                        Locations.Overlap(program,previousData+"-School")||Locations.Overlap(data,previousData+"-School")||
+                        Locations.Overlap(data+"-School",previousData)||Locations.Overlap(data+"-School",previous))
+                        throw new IOException("请避开配置目录和教务浏览器目录。");
+                    if(!Locations.Same(data,previousData))Locations.Empty(data+"-School");
+                    if(File.Exists(config)&&!Directory.Exists(previousData))throw new IOException("原数据目录不可用，请先恢复。");
+                    if(Present)Preflight(false);
+                    bool changed=!Locations.Same(program,previous);
+                    if(changed)Locations.Writable(program);
+                    Target=program;Data=data;
+                    try{
+                        Preflight(false);
+                        if(!Locations.Same(previousData,Data))StoragePaths.Transfer(previousData,Data);
+                        else Locations.Writable(Data);
+                        Swap(false);
+                        if(changed||!Locations.Same(previousData,Data)||!File.Exists(config))
+                            Locations.Save(config,Target,Data);
+                    }catch{Target=previous;Data=previousData;throw;}
+                }
+            }
             try{Shortcut(MenuLink,!remove);Shortcut(DesktopLink,!remove&&desk);}
             catch(Exception){Warning="未能更新快捷方式。请从安装目录打开程序。";}
             try{Register(!remove);}
             catch(Exception){Warning+=" 无法更新系统应用列表，可双击安装目录中的 QuillSetup.exe 进行卸载。";}
+            previous=Target;previousData=Data;
         }
         internal static bool SameFile(string a,string b){
             return String.Equals(Path.GetFullPath(a),Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase);

@@ -199,6 +199,7 @@
   }
   // 更新设置与选课资料分开保存。仅桌面宿主发来就绪消息后启用。
   const updateKey = 'quill.public.update.v1';
+  let locations = null;
   let updateReady = false, updateAuto = true, updateNext = 0, updateHidden = false;
   let updateInfo = { status: 'ready', version: '' };
   function saveUpdate() {
@@ -238,6 +239,12 @@
   }
   if (native) native.addEventListener('message', evt => {
     const info = evt.data;
+    if (info?.type === 'quill-locations') {
+      locations = info;
+      const panel = $('#local-paths');
+      if (panel) panel.innerHTML = localPaths();
+      return;
+    }
     if (info?.type !== 'quill-update') return;
     if (info.status === 'ready') {
       if (updateReady) return;
@@ -1026,6 +1033,12 @@
     );
   }
 
+  function localPaths() {
+    if (!locations || demo) return '';
+    return '<section class="card pad gap" style="overflow-wrap:anywhere"><h2>存储位置</h2>' +
+      '<p class="text">应用目录　' + h(locations.program) + '</p><p class="text">数据目录　' +
+      h(locations.data) + '</p><p class="text">更改位置请先导出备份，退出后重新运行安装包，选择新的空目录。</p></section>';
+  }
   function data() {
     return (
       title(
@@ -1033,6 +1046,7 @@
         demo ? '示例资料只在当前窗口中存在' : '本机资料由你管理，建议定期导出备份。',
         b('profile', '规划设置', 'settings')
       ) +
+      '<div id="local-paths">' + localPaths() + '</div>' +
       '<section class="card pad"><h2>当前资料</h2>' +
       line(
         '课程和教学班',
@@ -1101,7 +1115,7 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.3.0 · 独立开发的个人规划工具',
+        'Quill · 1.4.0 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
       '<div id="version-controls">' + updateControls() + '</div>' +

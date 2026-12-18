@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 $build=Join-Path $project 'build'
 $dist=Join-Path $project 'dist'
-$version='1.3.0'
+$version='1.4.0'
 $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
 function Invoke-Compiler([string[]]$Parameters){
@@ -51,7 +51,7 @@ try{
     Copy-Item -LiteralPath 'native\guide.txt' -Destination "$payload/guide.txt"
     Copy-Item -LiteralPath "$build/index.html" -Destination "$payload/app/index.html"
     $common=@('/nologo','/utf8output','/target:winexe','/platform:x64','/optimize+','/codepage:65001','/win32icon:native\mark.ico','/win32manifest:native\app.manifest','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Core.dll')
-    Invoke-Compiler @("/out:$payload/Quill.exe","/r:$payload/Microsoft.Web.WebView2.Core.dll","/r:$payload/Microsoft.Web.WebView2.WinForms.dll","/resource:$build/reader.js,reader.js",'native\common.cs','native\Host.cs','native\Updates.cs','/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll','native\Access.cs','native\School.cs')
+    Invoke-Compiler @("/out:$payload/Quill.exe","/r:$payload/Microsoft.Web.WebView2.Core.dll","/r:$payload/Microsoft.Web.WebView2.WinForms.dll","/resource:$build/reader.js,reader.js",'native\common.cs','native\Host.cs','/r:System.Web.Extensions.dll','native\Locations.cs','native\Updates.cs','/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll','native\Access.cs','native\School.cs')
     $zip="$run/payload.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($payload,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
     Copy-Item -LiteralPath $zip -Destination "$dist/Quill-$version-Portable-x64.zip"
@@ -59,7 +59,7 @@ try{
     if($AppOnly){return}
     $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
     [IO.File]::WriteAllText("$run/digest.txt",$hash)
-    Invoke-Compiler @("/out:$run/Setup.exe",'/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll','/r:Microsoft.CSharp.dll','/resource:native\mark.ico,mark.ico',"/resource:$zip,payload.zip","/resource:$run/digest.txt,digest.txt",'native\common.cs','native\Install.cs','native\Setup.cs')
+    Invoke-Compiler @("/out:$run/Setup.exe",'/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll','/r:Microsoft.CSharp.dll','/resource:native\mark.ico,mark.ico',"/resource:$zip,payload.zip","/resource:$run/digest.txt,digest.txt",'native\common.cs','native\Install.cs','native\Locations.cs','native\Setup.cs')
     Copy-Item -LiteralPath "$run/Setup.exe" -Destination "$dist/Quill-$version-Setup-x64.exe"
     Get-ChildItem -LiteralPath $dist -File|Select-Object Name,Length
 }finally{

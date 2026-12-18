@@ -27,6 +27,7 @@ namespace Quill {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+                using(var session=test?null:OpenStorageLock())
                 using(var app=new Planner(test)){
                     if(test){
                         // 使用独立消息循环和未显示的控件，不涉及用户的窗口或正式资料。
@@ -37,9 +38,14 @@ namespace Quill {
                     return app.Result;
                 }
             }catch(Exception ex){
-                if(!test)MessageBox.Show("Quill 无法正常启动。请检查安装文件，或使用免安装单页。\n"+ex.Message,Ui.Name,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                if(!test)MessageBox.Show("Quill 无法正常启动。请检查安装文件和数据目录，或等待安装结束后重试。\n"+ex.Message,Ui.Name,MessageBoxButtons.OK,MessageBoxIcon.Warning);
                 return 2;
             }
+        }
+        static FileStream OpenStorageLock(){
+            string dir=Path.GetDirectoryName(StoragePaths.Config(null));
+            Directory.CreateDirectory(dir);
+            return new FileStream(Path.Combine(dir,"session.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite);
         }
         public Planner(bool selfTest) {
             test=selfTest;
@@ -48,7 +54,7 @@ namespace Quill {
             Size bounds=Screen.PrimaryScreen.WorkingArea.Size;
             ClientSize=new Size(Math.Min(1360,bounds.Width-90),Math.Min(850,bounds.Height-100));
             root=test?Path.Combine(Path.GetTempPath(),"wv-"+Guid.NewGuid().ToString("N").Substring(0,12)):
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"QuillPlanner","Planner-v1");
+                StoragePaths.Active();
             loading=Ui.Label("正在打开 Quill…",14,true,Ui.Ink);
             loading.TextAlign=ContentAlignment.MiddleCenter;loading.Dock=DockStyle.Fill;Controls.Add(loading);
             timeout=new Timer { Interval=test?35000:25000 };
@@ -105,7 +111,9 @@ namespace Quill {
                         if(!test){
                             timeout.Stop();web.Focus();Result=0;
                             if(updates==null)updates=new Updates(this,Send);
-                            updates.Status("ready");return;
+                            updates.Status("ready");
+                            Send(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{type="quill-locations",program=Ui.Base,data=root}));
+                            return;
                         }
                         stage=3;
                         string result=await core.ExecuteScriptAsync(@"(()=>{
@@ -118,8 +126,31 @@ namespace Quill {
                           return !!document.querySelector('.hero')&&localStorage.length===0;
                         })()");
                         if(result!="true"){Problem("自检失败");return;}
-                        stage=4;Result=0;timeout.Stop();Application.ExitThread();
-                    }catch{Problem("无法初始化页面。");}
+                        stage=4;
+                        await core.ExecuteScriptAsync("localStorage.setItem('quill.migration.test','fixture14')");
+                        var browser=System.Diagnostics.Process.GetProcessById((int)core.BrowserProcessId);
+                        web.Dispose();
+                        using(browser)if(!await Task.Run(()=>browser.WaitForExit(9000)))throw new IOException("test profile busy");
+                        stage=5;
+                        string copy=root+"-copy";
+                        StoragePaths.Transfer(root,copy);
+                        using(var reader=new WebView2()){
+                            Controls.Add(reader);
+                            reader.CreationProperties=new CoreWebView2CreationProperties {UserDataFolder=copy};
+                            var h=reader.Handle;await reader.EnsureCoreWebView2Async(null);
+                            var sample=reader.CoreWebView2;
+                            sample.SetVirtualHostNameToFolderMapping("quill-planner.invalid",Path.Combine(Ui.Base,"app"),CoreWebView2HostResourceAccessKind.Deny);
+                            var done=new TaskCompletionSource<bool>();
+                            sample.NavigationCompleted+=(o,a)=>done.TrySetResult(a.IsSuccess);
+                            sample.Navigate(Home);
+                            if(!await done.Task||await sample.ExecuteScriptAsync("localStorage.getItem('quill.migration.test')==='fixture14'")!="true")
+                                throw new IOException("migration failed");
+                        }
+                        Result=0;timeout.Stop();Application.ExitThread();
+                    }catch(Exception ex){
+                        if(test)File.WriteAllText(Path.Combine(Path.GetTempPath(),"host-test-error.txt"),ex.ToString());
+                        Problem("无法初始化页面。");
+                    }
                 };
                 core.Navigate(Home);
             }catch(WebView2RuntimeNotFoundException){Problem("没有检测到 Microsoft Edge WebView2 运行时。");}

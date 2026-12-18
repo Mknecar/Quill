@@ -22,6 +22,7 @@ $files=@(
     'native/Updates.cs'
     'tests/UpdateCheck.cs'
     'native/Install.cs'
+    'native/Locations.cs'
     'native/School.cs'
     'native/Access.cs'
     'vendor/papaparse.min.js'
