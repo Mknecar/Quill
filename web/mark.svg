@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Quill">
+  <defs>
+    <linearGradient id="sky" x1=".13" y1=".02" x2=".88" y2=".97">
+      <stop stop-color="#398aff"/><stop offset=".44" stop-color="#175deb"/><stop offset="1" stop-color="#0a308d"/>
+    </linearGradient>
+    <linearGradient id="vane" x1=".1" y1="1" x2=".9" y2=".1">
+      <stop stop-color="#7ed9ff"/><stop offset=".5" stop-color="#d9f3ff"/><stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#91edff"/><stop offset="1" stop-color="#53a8ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M39 1h50c25 0 38 13 38 38v50c0 25-13 38-38 38H39C14 127 1 114 1 89V39C1 14 14 1 39 1Z"/>
+  <path fill="url(#ink)" d="M32 102Q55 95 74 96C88 96 93 99 102 96Q97 103 79 103Q54 101 32 108Z"/>
+  <path fill="#fff" d="M22 104Q26 91 34 79Q31 60 45 45L48 58L50 40Q70 21 108 17Q79 40 58 65Q35 91 26 105Q23 108 22 104Z"/>
+  <path fill="url(#vane)" d="M108 17Q105 39 93 55L73 63L88 63Q72 87 44 86Q66 51 108 17Z"/>
+</svg>

@@ -1,0 +1,38 @@
+#requires -Version 7.0
+#requires -PSEdition Core
+param([switch]$Browser,[switch]$WebOnly,[string]$SdkPackage)
+$ErrorActionPreference='Stop'
+$project=Split-Path -Parent $PSScriptRoot
+$previousTemp=$env:TEMP
+$previousTmp=$env:TMP
+Push-Location -LiteralPath $project
+try{
+    node --test --test-reporter=spec tests/planner.test.cjs tests/schools.test.cjs
+    if($LASTEXITCODE){throw '计算与导入测试失败'}
+    & "$PSScriptRoot/build.ps1" -WebOnly:$WebOnly -SdkPackage $SdkPackage
+    $testPath=Join-Path $project ('build/qa-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
+    [IO.Directory]::CreateDirectory($testPath)|Out-Null
+    $env:TEMP=$env:TMP=$testPath
+    if($Browser){
+        node tests/ui.cjs dist/Quill-1.1.0-Offline.html
+        if($LASTEXITCODE){throw '浏览器交互测试失败'}
+        node tests/school-ui.cjs dist/Quill-1.1.0-Offline.html
+        if($LASTEXITCODE){throw '跨校导入与规则界面测试失败'}
+    }
+    if(!$WebOnly){
+        & "$PSScriptRoot/check-access.ps1" -TestPath $testPath
+        $setup=Join-Path $project 'dist/Quill-1.1.0-Setup-x64.exe'
+        $proc=Start-Process -FilePath $setup -ArgumentList '--self-test' -WorkingDirectory (Split-Path $setup) -WindowStyle Hidden -PassThru
+        if(!$proc.WaitForExit(85000)){throw '安装包自检超时'}
+        if($proc.ExitCode -ne 0){throw "安装包自检未通过，代码 $($proc.ExitCode)。详见 $testPath"}
+        $receipt=Get-ChildItem -LiteralPath $testPath -Filter 'passed.txt' -Recurse -File
+        if(!$receipt){throw '缺少自检结果'}
+        Write-Output '已在临时目录检查安装、桌面应用、快捷方式、升级、文件占用和卸载。未写入真实卸载注册表。'
+    }
+    & "$PSScriptRoot/source.ps1"|Out-Null
+    Get-ChildItem -LiteralPath 'dist' -File | Get-FileHash -Algorithm SHA256 | ForEach-Object {"$($_.Hash)  $(Split-Path $_.Path -Leaf)"}
+}finally{
+    $env:TEMP=$previousTemp
+    $env:TMP=$previousTmp
+    Pop-Location
+}
