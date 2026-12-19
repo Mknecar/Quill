@@ -1861,3 +1861,46 @@ details.rule-details summary {
     padding-inline: 5px;
   }
 }
+
+.check-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 16px 22px;
+  margin: 12px 0 18px;
+  border-color: #cbdcf6;
+  background: linear-gradient(105deg, #f3f8ff, #fff 78%);
+}
+.check-strip .grow { flex: 1 1 260px; min-width: 0; }
+.check-strip strong { color: var(--navy); font-size: 15px; }
+.check-strip p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.plan-check h3 { margin: 22px 0 4px; color: var(--navy); font-size: 16px; }
+.plan-check h3:first-child { margin-top: 0; }
+.plan-check .line .grow { min-width: 0; overflow-wrap: anywhere; }
+.bid-entry details .btn { margin-top: 5px; }
+@media (max-width: 700px) {
+  .check-strip { padding: 14px 16px; }
+  .plan-check .line { align-items: flex-start; flex-direction: column; gap: 8px; }
+}
+
+.plan-check .margin-check {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+.plan-check .margin-check th, .plan-check .margin-check td {
+  min-width: 0;
+  padding: 9px 3px;
+  overflow-wrap: anywhere;
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+}
+.plan-check .margin-check thead { background: var(--soft); }
+.plan-check .margin-check th:first-child { text-align: left; padding-left: 8px; }
+@media (max-width: 415px) {
+  .plan-check .margin-check { font-size: 12px; }
+}

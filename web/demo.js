@@ -55,7 +55,7 @@ function example() {
             code: c.code,
             teacher,
             section: s.section,
-            year: '示例第' + (i + 1) + '年',
+            year: (d.profile.year - 2 + i) + '-' + (d.profile.year - 1 + i) + '-1',
             min: min + 2 * i,
             count: 60,
           })
@@ -80,7 +80,7 @@ function example() {
   c.pick = M.sk(c.sections[0]);
   c = add(24, '信息叙事', 3, major, [3, 5], '限选');
   cls(c, 1, '己老师', '周三 1-3节 1-16周', '示例楼 110', 'A', 36, true);
-  cls(c, 2, '庚老师', '周三 5-7节 1-16周', '示例楼 205', 'A', 21);
+  cls(c, 2, '庚老师', '周三 5-7节 1-16周', '示例楼 205', 'A', 10);
   c = add(25, '声音与空间', 2, art, [2, 3, 4, 5, 6], '选修');
   cls(c, 1, '辛老师', '周四 3-4节 1-16周', '实验室 01', 'B', 23, true);
   c = add(26, '色彩与感知', 2, art, [3, 4, 5, 6], '选修');

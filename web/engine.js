@@ -33,8 +33,9 @@ const Engine = (() => {
       .replace(/Ⅱ/g, 'II')
       .toUpperCase();
   const teacherKey = (x) =>
-    normalized(x)
-      .split(/[,、;\/]/)
+    normalized(String(x || '').replace(/[\r\n]+/g, '/'))
+      .split(/[,、;\/\r\n]/)
+      .filter(Boolean)
       .sort()
       .join('/');
   const courseKey = (x) => normalized(x).replace(/\.[A-Z0-9]{1,5}$/, '');
@@ -58,18 +59,40 @@ const Engine = (() => {
     }
     return bits || null;
   }
+  // 只在第二个星期标记前拆行。周次可以在节次之前或之后，不能把前置周次切掉。
+  function timeSegments(source) {
+    const out = [];
+    for (let line of source.split(/[;\n]+/)) {
+      line = line.trim();
+      if (!line) continue;
+      const days = [...line.matchAll(/周[一二三四五六日天1-7](?=\s*第?\s*\d)/g)];
+      let start = 0;
+      const prefix = days[0] && line.slice(0, days[0].index).trim();
+      if (prefix && !weeks(prefix)) {
+        out.push(prefix);
+        start = days[0].index;
+      }
+      for (let j = 1; j < days.length; j++) {
+        let end = days[j].index;
+        if (prefix && start <= days[j - 1].index) {
+          const k = line.lastIndexOf('节', end);
+          if (k >= days[j - 1].index && weeks(line.slice(k + 1, end).trim())) end = k + 1;
+        }
+        out.push(line.slice(start, end).trim().replace(/[,、]$/, ''));
+        start = end;
+      }
+      out.push(line.slice(start).trim());
+    }
+    return out;
+  }
   function slots(raw) {
     const slots = [],
       invalid = [];
-    const lines = String(raw || '')
+    const lines = timeSegments(String(raw || '')
       .normalize('NFKC')
       .replace(/\r/g, '')
       .replace(/星期|礼拜/g, '周')
-      .replace(/[~—–－至]/g, '-')
-      .replace(/([^\n;])\s*(?=周[一二三四五六日天1-7])/g, '$1\n')
-      .split(/[;\n]+/)
-      .map((x) => x.trim())
-      .filter(Boolean);
+      .replace(/[~—–－至]/g, '-'));
     for (let line of lines) {
       let m = line.match(
         /^(.*?)(?:周)([一二三四五六日天1-7])\s*第?\s*(\d{1,2})(?:\s*[-,]\s*(\d{1,2}))?\s*节?\s*(.*)$/
@@ -133,7 +156,7 @@ const Engine = (() => {
   }
   function prepare(c) {
     if (c._parsed) return c;
-    let p = slots(c.time),
+    let p = /^(无|无固定时间|无课时)$/.test(c.time || '') ? { slots: [], invalid: [] } : slots(c.time),
       e = exam(c.exam);
     return {
       ...c,
@@ -328,29 +351,34 @@ const Engine = (() => {
       (4 * v - (mode === 'strict' ? 1.15 : 0.48) * tail + 0.024 * (1 + Math.sqrt(+m) * 0.48) * Math.log1p(x))
     );
   }
-  function lexBetter(i, j, k, v, other) {
-    return (
-      !other ||
-      i > other.i ||
-      (i === other.i &&
-        (j > other.j || (j === other.j && (k > other.k || (k === other.k && v > other.v + 1e-10)))))
-    );
+  // 每一步和最终不同花费之间使用同一目标。平局才优先使用较多预算。
+  function better(h, i, j, rare, k, v, other) {
+    if (!other) return true;
+    if (h !== other.h) return h > other.h;
+    if (i !== other.i) return i > other.i;
+    if (j !== other.j) return j > other.j;
+    if (rare !== other.rare) return rare > other.rare;
+    if (k !== other.k) return k > other.k;
+    return v > other.v + 1e-10;
   }
   function pressure(rows, budget = 100) {
     // 对各个上浮情景做确定性的门数上界计算，未知课程保留最低预算，不虚报命中。
     const known = rows.filter((r) => validPoint(r.min)),
       unknown = rows.length - known.length;
-    const reserved = sum(rows, (r) => (present(r.lock) ? +r.lock : 1));
+    const floor = r => present(r.lock) ? +r.lock : r.policy?.floor ?? 1;
+    const reserved = sum(rows, floor);
     return [1, 3, 5].map((k) => {
-      let deltas = known.map((r) => ({
-        r,
-        target: +r.min + k,
-        l: present(r.lock),
-        x: present(r.lock) ? +r.lock : 1,
-      }));
-      let unavailable = deltas.filter((z) => z.target > budget || (z.l && z.x < z.target));
-      let extra = deltas
-        .filter((z) => !z.l && z.target <= budget && z.target > z.x)
+      const deltas = known.map(r => {
+        const step = r.policy?.step ?? 1;
+        const target = Math.ceil((+r.min + k) / step) * step;
+        const x = floor(r);
+        const cap = present(r.lock) ? x : Math.min(budget, r.policy?.cap ?? budget,
+          r.policy?.full ? budget : r.maxBid ?? budget);
+        return { target, x, cap };
+      });
+      const unavailable = deltas.filter(z => z.target > z.cap);
+      const extra = deltas
+        .filter(z => z.target <= z.cap && z.target > z.x)
         .map((z) => z.target - z.x)
         .sort((a, b) => a - b);
       let room = budget - reserved,
@@ -399,9 +427,11 @@ const Engine = (() => {
       )
         return { error: (r.name || '该课程') + ' 的锁分不符合本平台的最低分、上限或步长' };
       if (present(r.min) && !validPoint(r.min)) return { error: '最低权重格式无效' };
-      const low = lock ? +r.lock : floor,
+      const low = lock ? +r.lock : Math.max(floor, r.floorBid ?? 0),
         top = full ? hard : Math.min(hard, validPoint(r.maxBid) ? +r.maxBid : hard);
       const high = lock ? +r.lock : Math.max(low, Math.floor(top / step) * step);
+      if (!Number.isInteger(low) || low % step || low > hard)
+        return { error: '预留分数与平台上限或步长不相容' };
       ranges.push({ low, high, step });
     }
     const required = sum(ranges, (x) => x.low),
@@ -444,23 +474,19 @@ const Engine = (() => {
             const h = d.h + (r.protected ? all : 0),
               rare = d.rare + (r.urgentBid && !r.must ? all : 0),
               best = next[k + delta];
-            if (
-              !best ||
-              h > best.h ||
-              (h === best.h &&
-                (i > best.i ||
-                  (i === best.i &&
-                    (j > best.j ||
-                      (j === best.j &&
-                        (rare > best.rare || (rare === best.rare && lexBetter(i, j, d.k + all, v, best))))))))
-            )
+            if (better(h, i, j, rare, d.k + all, v, best))
               next[k + delta] = { h, i, j, rare, k: d.k + all, v, prev: d, x };
           }
         }
         dp = next;
       }
       let used = size;
-      while (used > 0 && !dp[used]) used--;
+      if (!full) {
+        for (let n = size - 1; n >= 0; n--) {
+          const d = dp[n];
+          if (d && better(d.h, d.i, d.j, d.rare, d.k, d.v, dp[used])) used = n;
+        }
+      }
       if (!dp[used] || (full && used * unit !== room)) return { error: '锁分、步长和上限无法组合成指定总分' };
       let ptr = dp[used];
       score = ptr.v;
@@ -551,6 +577,7 @@ const Engine = (() => {
         gain: x < high ? value(r, x + step, mode) - value(r, x, mode) : null,
       };
     });
+    score = sum(items, (item) => value(item, item.points, mode));
     const beats = items.filter((x) => x.delta !== null && x.delta > 0),
       ties = items.filter((x) => x.delta === 0);
     return {

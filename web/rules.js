@@ -138,7 +138,7 @@ const Rules = (() => {
   }
   function resolve(rules, name) {
     const s = key(name);
-    if (rules.platforms.length === 1) return rules.platforms[0];
+    if (!s && rules.platforms.length === 1) return rules.platforms[0];
     if (!s) return null;
     return rules.platforms.find((x) => key(x.name) === s) || null;
   }

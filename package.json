@@ -1,6 +1,6 @@
 {
   "name": "quill-course-planner",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Quill · 本地课程规划、学分核对、课表冲突和投分建议",
   "license": "MIT",
   "private": true,

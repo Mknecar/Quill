@@ -166,7 +166,19 @@ const Adapter = (() => {
       if (re.test(s)) return type;
     return '';
   }
+  function conflictMessage(cols, labels) {
+    for (const col of new Set(cols.filter(Boolean))) {
+      const indices = cols.flatMap((key, i) => key === col ? [i] : []);
+      if (indices.length === 1) continue;
+      if (col === 'score' && indices.filter(i => key(labels?.[i]).includes('最终')).length === 1) continue;
+      return '第 ' + indices.map(i => i + 1).join('、') + ' 列都对应「' + titles[col] +
+        '」。请在「调整列对应」中只保留一个，其余选「跳过这列」。';
+    }
+    return '';
+  }
   function ruleImport(rows, h, db) {
+    const problem = conflictMessage(h.cols, rows[h.at]);
+    if (problem) throw Error(problem);
     const errors = [],
       notes = new Set(),
       changes = [],
@@ -181,6 +193,8 @@ const Adapter = (() => {
       if (!a.some((x) => String(x ?? '').trim())) continue;
       const f = (k) => String(a[h.cols.indexOf(k)] ?? '').trim();
       try {
+        if (a.slice(h.cols.length).some(v => String(v ?? '').trim()))
+          throw Error('列数多于表头，请检查逗号或引号');
         const name = R.poolText(f('pool')),
           mode = method(f('method'));
         if (!name || !mode) throw Error('请核对平台名称和选课方式，无法识别的可改为「自定义」');
@@ -296,6 +310,6 @@ const Adapter = (() => {
       return { id: String(item.id), cols: item.cols.slice() };
     });
   }
-  return { lexical, titles, method, ruleImport, safeHeader, key, fingerprint, layouts };
+  return { lexical, titles, method, conflictMessage, ruleImport, safeHeader, key, fingerprint, layouts };
 })();
 if (typeof module !== 'undefined') module.exports = Adapter;

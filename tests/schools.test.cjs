@@ -144,13 +144,13 @@ test('规则校验拒绝同名、空平台、非法预算、无法满足的步�
   a.throws(() => school([platform('x', 'eval')]), /选课方式/);
   a.equal(R.validate(R.preset('points', 64)).platforms.length, 64);
 });
-test('随机小规模穷举与动态规划对照，不超用且不遗漏可行总分', () => {
+test('随机穷举核对每一级目标、可选余分和强制花完', () => {
   let seed = 101;
   function rnd(n) {
     seed = (seed * 48271) % 2147483647;
     return seed % n;
   }
-  for (let i = 0; i < 320; i++) {
+  for (let i = 0; i < 640; i++) {
     const budget = 5 + rnd(26),
       full = !!rnd(2);
     const rows = Array.from({ length: 2 + rnd(3) }, () => {
@@ -160,36 +160,58 @@ test('随机小规模穷举与动态规划对照，不超用且不遗漏可行�
       return {
         policy: { full, step, floor, cap, budget },
         min: rnd(budget + 1),
-        must: true,
+        must: !!rnd(2),
+        protected: rnd(5) === 0,
+        urgentBid: !!rnd(2),
         lock: rnd(7) === 0 ? floor : null,
       };
     });
-    let best = -1,
-      strict = -1;
-    function search(k, used, wins) {
+    // 独立枚举全部合法组合。把严格超过和压线分开计数，避免照抄求解器的编码。
+    const wins = (r, v) => Number(v > r.min);
+    const objectives = (bids) => {
+      const scores = [];
+      for (const accepts of [x => x.protected, x => x.must, x => x.urgentBid && !x.must, () => true]) {
+        let strict = 0, tie = 0;
+        rows.forEach((r, j) => {
+          if (accepts(r)) {
+            strict += wins(r, bids[j]);
+            tie += Number(bids[j] === r.min);
+          }
+        });
+        scores.push(strict, tie);
+      }
+      return [...scores, E.sum(rows.map((r, j) => E.value(r, bids[j], 'balanced'))), E.sum(bids)];
+    };
+    let best = null;
+    const all = rows.map((r) => {
+      const result = [];
+      for (let v = r.lock ?? r.policy.floor; v <= (r.lock ?? r.policy.cap); v += r.policy.step)
+        result.push(v);
+      return result;
+    });
+    function search(bids, used) {
       if (used > budget) return;
-      if (k === rows.length) {
-        if (!full || used === budget) {
-          if (used > best) {
-            best = used;
-            strict = wins;
-          } else if (used === best) strict = Math.max(strict, wins);
-        }
+      if (bids.length < rows.length) {
+        for (const v of all[bids.length]) search([...bids, v], used + v);
         return;
       }
-      const x = rows[k],
-        r = x.policy;
-      for (let v = x.lock ?? r.floor; v <= (x.lock ?? r.cap); v += r.step)
-        search(k + 1, used + v, wins + Number(v > x.min));
+      if (full && used !== budget) return;
+      const score = objectives(bids);
+      const k = best ? score.findIndex((v, j) => Math.abs(v - best[j]) > 1e-10) : 0;
+      if (!best || (k >= 0 && score[k] > best[k])) best = score;
     }
-    search(0, 0, 0);
+    search([], 0);
     const out = E.allocate(rows, budget);
-    if (best === -1) {
+    if (!best) {
       a.ok(out.error);
       continue;
     }
-    a.equal(out.used, best);
-    a.equal(out.strict, strict);
+    a.ok(!out.error);
+    const got = objectives(out.items.map(x => x.points));
+    a.deepEqual(got.slice(0, 8), best.slice(0, 8));
+    a.ok(Math.abs(got[8] - best[8]) < 1e-9);
+    a.equal(out.used, best[9]);
+    a.equal(out.strict, best[2]);
     for (const row of out.items) a.equal(row.points % row.policy.step, 0);
   }
 });
@@ -254,4 +276,215 @@ test('限制教务入口协议、凭据、参数和内部来源，保留完整 H
   ])
     a.throws(() => R.website(site), site);
   a.equal(R.website('campus.example.edu:8443/portal/'), 'https://campus.example.edu:8443/portal/');
+});
+
+test('可留余分时同时保住两门优先于恰好花光，强制花完仍遵守', () => {
+  const rows = [
+    { min: 44, protected: true, must: true, policy: { step: 15, floor: 15, cap: 45 } },
+    { min: 39, policy: { step: 20, floor: 20, cap: 80 } },
+  ];
+  const opt = E.allocate(rows, 90);
+  a.deepEqual(opt.items.map(x => x.points), [45, 40]);
+  a.equal(opt.left, 5);
+  for (const row of rows) row.policy.full = true;
+  a.deepEqual(E.allocate(rows, 90).items.map(x => x.points), [30, 60]);
+});
+test('冲突的预算列必须明确选择，自动和记住的映射都不取第一列', () => {
+  const x = M.empty();
+  const raw = [['平台名称', '选课方式', '总分', '可用分数'], ['选修', '投分', 200, 100]];
+  const m = T.detect(raw);
+  for (const arg of [null, { ...m, saved: true }]) {
+    a.throws(() => T.parse(raw, x, 'rules', 1, arg), /投分总数.*跳过/);
+  }
+  m.cols[2] = '';
+  a.equal(T.parse(raw, x, 'rules', 1, m).next.profile.rules.platforms[0].budget, 100);
+  a.equal(x.profile.rules, null);
+});
+test('已选课表不能让同课第二个教学班覆盖第一班，开课表仍可有多个班', () => {
+  const h = ['课程代码', '课程名称', '课程序号', '上课时间', '学期'];
+  const v = [['LAB1', '示例', 'LAB1.01', '周一1-2节 1-8周', 3],
+    ['LAB1', '示例', 'LAB1.02', '周二1-2节 1-8周', 3]];
+  for (const data of [v, v.slice().reverse(), [v[0], [...v[1].slice(0, 4), 4]]]) {
+    const x = M.empty();
+    a.match(T.parse([h, ...data], x, 'current').errors.join(''), /已选课表.*多/);
+    a.equal(x.courses.length, 0);
+    a.equal(T.parse([h, ...data], x, 'classes').next.courses[0].sections.length, 2);
+  }
+});
+test('换班不破坏志愿顺序且应用前复核原班、目标班和规则', () => {
+  const db = school([platform('方向', 'rank', 100, { limit: 2 })], [course(1, '方向'), course(2, '方向')]);
+  const [x, y] = db.courses;
+  x.sections[0].order = 1;
+  y.sections[0].order = 2;
+  x.sections[0].time = y.sections[0].time = '周一1-2节 1-8周';
+  for (const [k, order] of [[2, 2], [3, 1], [4, 3]]) {
+    x.sections.push({ ...x.sections[0], section:'LAB1.0' + k, time: '周二1-2节 1-8周', order });
+  }
+  const edit = M.avoid(db).edits[0];
+  a.equal(edit?.section, 'LAB1.03');
+  const action = [{ id: x.code, r: edit }];
+  const next = M.applyEdits(db, action);
+  a.equal(x.pick, '3|LAB1.01');
+  a.equal(next.courses[0].pick, '3|LAB1.03');
+  a.deepEqual(M.bids(next).other[0].problems, []);
+  x.sections[2].order = 2;
+  a.throws(() => M.applyEdits(db, action));
+  x.sections[2].order = 1;
+  x.sections[0].pref = 'keep';
+  a.throws(() => M.applyEdits(db, action));
+});
+test('即使只设一个平台也不把外部明确的其他平台纳入', () => {
+  const x = school([platform('A')], [course(1, 'B', 10), course(2, '', 20)]);
+  a.deepEqual(M.bids(x).missing.map(r => r.code), ['LAB1']);
+  a.deepEqual(M.bids(x).groups[0].items.map(r => r.code), ['LAB2']);
+});
+test('改平台后不可静默继承原平台投分、排序或独占', () => {
+  const x = school([platform('A'), platform('B')], [course(1, 'A', 38, 40)]);
+  const s = x.courses[0].sections[0];
+  s.reservePool = true;
+  s.order = 1;
+  const raw = '课程代码,课程名称,课程序号,平台,学期\nLAB1,示例课1,LAB1.01,B,3';
+  a.match(T.parse(raw, x, 'classes').errors.join(''), /平台.*变/);
+  x.courses[0].pick = null;
+  const after = T.parse(raw, x, 'classes').next.courses[0].sections[0];
+  a.deepEqual([after.lock, after.min, after.order, after.reservePool], [null, null, null, false]);
+  a.equal(s.lock, 40);
+});
+
+test('周次前置、后置、同日多段和无固定时间可辨，部分未知不丢已知冲突', () => {
+  const t = '周一1-2节 1-8周', u = '9-16周 周一1-2节';
+  a.equal(E.prepare({ time: u }).missingTime, false);
+  a.equal(E.conflict({ time: t }, { time: u }).length, 0);
+  for (const s of ['1-8周 周一1-2节', '1-8周周一第1-2节', '1-8周 星期一 1-2节'])
+    a.equal(E.slots(s).slots[0].mask, 255);
+  for (const s of ['1-8周 周一1-2节；9-16周 周三 3-4节', '周一1-2节 1-8周 周三3-4节 9-16周',
+    '1-8周 周一1-2节 9-16周 周三3-4节', '周一1-2节 1-8周，周三3-4节 9-16周'])
+    a.deepEqual(E.slots(s).slots.map(x => [x.day, x.mask]), [[1, 255], [3, 65280]]);
+  a.equal(E.prepare({ time: '无固定时间' }).missingTime, false);
+  const partly = E.prepare({ time: '待排；' + t });
+  a.equal(partly.missingTime, true);
+  a.ok(E.conflict(partly, { time: t }).length);
+});
+
+const F = require('../web/forecast');
+test('时间外测试只用同期早年数据，一期逐条留出，手工值与本轮容量不得流入', () => {
+  const x = { code: 'DEMO', enteredMin: 87, capacity: 2, policy: { budget: 100 } };
+  const past = [10, 10, 70, 80].map((min, i) => ({
+    code: x.code, teacher: '示例', section: 'S' + i, count: 100,
+    year: i < 2 ? '2031-2032-1' : '2032-2033-1', min,
+  }));
+  const out = F.replay(x, past);
+  a.equal(out.n, 2);
+  a.equal(out.mae, 65);
+  a.equal(out.maxUnder, 70);
+  a.equal(out.chronological, true);
+  a.equal(F.replay(x, past.slice(0, 2)).mae, 0);
+  a.match(F.replay(x, past.slice(0, 1)).reason, /不足/);
+  past[3].year = '2032-2033-2';
+  a.match(F.replay(x, past).reason, /多个时期/);
+  a.equal(F.predict(x, past).central, 87);
+  a.equal(F.predict(x, past).reserve, null);
+});
+test('最后窗口用余量补高位，不侵占已有建议，不给可后选选修多加分', () => {
+  const r = { t: 3, code: 'LABX', teacher: '甲', terms: [3], must: true,
+    policy: { budget: 100, step: 1, cap: 100, floor: 1 } };
+  r.forecast = F.predict(r, [0, 0, 0, 0, 7].map((min, i) =>
+    ({ code: r.code, section: String(i), teacher: i ? '乙' : '甲', min })));
+  const base = F.prepare(r);
+  a.equal(base.maxBid, 2);
+  a.equal(base.reserveMax, 8);
+  a.equal(F.solve([r])[0].used, 8);
+  a.equal(F.solve([{ ...r, must: false, terms: [3,4] }])[0].used, 1);
+  a.equal(F.solve([{ ...r, lock: 1 }])[0].used, 1);
+  a.equal(F.solve([r, { ...r, lock: 97 }])[0].items[0].points, 3);
+  const unknown = { ...r, forecast: F.predict({ code:'none' }) };
+  const both = F.solve([r, unknown])[0].items;
+  a.deepEqual(both.map(x => x.points), [8, 92]);
+  a.deepEqual(F.solve([r, { ...unknown, pref: 'keep' }])[0].items.map(x => x.points), [2, 98]);
+});
+test('缺必修时同平台未知线仅预留，预算比例遵守步长，代选和其他平台不受影响', () => {
+  const x = school([platform('A', 'points', 200, { step: 5 }), platform('B')],
+    [course(1, 'A'), course(2, 'A'), course(3, 'B')]);
+  x.courses[0].pick = null;
+  const r = M.review(x);
+  a.deepEqual(r.pending.map(x => x.code), ['LAB1']);
+  a.equal(r.items[0].points, 40);
+  a.equal(r.items[0].provisional, true);
+  a.equal(r.items[1].points, 200);
+  x.courses[0].status = 'assigned';
+  x.courses[0].taken = 3;
+  a.equal(M.review(x).pending.length, 0);
+  a.equal(M.review(x).items[0].points, 200);
+  x.courses[0].status = 'open';
+  x.courses[1].sections[0].lock = 190;
+  a.equal(M.review(x).items[0].points, 190);
+});
+test('备选只比较同课同平台更低线，避开已确认冲突、未知时间、锁定和不想选的老师', () => {
+  const db = school([platform('A', 'points', 100, { max: 25 }), platform('B')], [course(1, 'A', 30), course(2, 'B')]);
+  const [x, y] = db.courses;
+  y.status = 'assigned';
+  y.taken = 3;
+  y.sections[0].time = '周二1-2节 1-12周';
+  y.sections[0].exam = '2031-06-01 09:00-11:00';
+  x.sections[0].time = '周一1-2节 1-12周';
+  for (const [i, v] of [{ pool: 'B' }, { pref: 'black' }, { lock: 2 }, { time: '' }, { reservePool: true },
+    { time: y.sections[0].time }, { exam: y.sections[0].exam }, { min: 25 }, { min: 18 }].entries())
+    x.sections.push({ ...x.sections[0], section: 'ALT' + i, min: 1, ...v });
+  const r = M.review(db);
+  a.equal(r.risk.length, 1);
+  const alt = M.backup(db, r.risk[0]);
+  a.equal(alt.section, 'ALT8');
+  const m = [{ id:x.code, r:alt, from:x.pick }];
+  a.equal(M.applyEdits(db, m).courses[0].pick, '3|ALT8');
+  a.equal(x.pick, '3|LAB1.01');
+  y.sections[0].time = x.sections[0].time;
+  a.throws(() => M.applyEdits(db, m), /冲突/);
+  x.sections[0].pref = 'keep';
+  a.equal(M.backup(db, M.review(db).items[0]), null);
+});
+test('高位比较遵守单门上限、最低分、步长和锁定', () => {
+  const policy = { step: 5, floor: 5, cap: 30 };
+  const rows = [{ min: 19, points: 20, policy }, { min: 30, points: 30, policy },
+    { min: 20, points: 20, lock: 20, policy }, { min: null, points: 5, policy }];
+  const [one, three] = E.pressure(rows, 75);
+  a.equal(one.possible, 1);
+  a.equal(one.blocked, 2);
+  a.equal(three.blocked, 2);
+  a.equal(three.protectedCount, 0);
+  a.equal(three.cost, 55);
+});
+
+test('学年学期分列先规范化再合并，成绩、课表、历史不跨错期', () => {
+  const d = M.empty(); d.profile.year = 2030; d.profile.term = 4;
+  for (const term of ['2', '第二学期', '第2学期', '２', '春季学期']) {
+    const r = T.parse('课程代码,课程名称,学年,学期,考试时间\nLAB1,示例,2031–2032,' +
+      term + ',2032-06-02 09:00-11:00', d, 'current');
+    a.deepEqual(r.errors, []);
+    a.equal(r.next.courses[0].taken, 4);
+    a.match(r.changes[0].detail, /2032-06-02/);
+  }
+  const raw = '课程代码,课程序号,学年,学期,教师,最低权重\n' +
+    'LAB1,LAB1.01,2030-2031,第一学期,示例,90\n' +
+    'LAB1,LAB1.01,2030-2031,第二学期,示例,15\n' +
+    'LAB1,LAB1.01,2031-2032,２,示例,70';
+  const r = T.parse(raw, d, 'history');
+  a.deepEqual(r.errors, []);
+  a.deepEqual(r.next.history.map(x => x.year), ['2030-2031-1','2030-2031-2','2031-2032-2']);
+  const row = M.priced(r.next)({t:4, code:'LAB1', section:'LAB1.01', teacher:'示例', pool:'A'});
+  a.equal(row.forecast.n, 1);
+  a.equal(row.forecast.central, 15);
+  a.match(row.referenceWarning, /非往年同期/);
+});
+test('教师列留空不能继续继承旧教师必保、手录和锁分，缺整列允许增量补值', () => {
+  const x = school([platform('A')], [course(1, 'A', 89, 92)]);
+  const orig = x.courses[0].sections[0];
+  orig.pref = 'keep';
+  const raw = '课程序号,教师,课程容量\nLAB1.01,,62';
+  a.match(T.parse(raw, x, 'classes').errors.join(''), /教师变更或留空/);
+  const valid = T.parse('课程序号,课程容量\nLAB1.01,62', x, 'classes');
+  a.deepEqual(valid.errors, []);
+  a.equal(M.picked(valid.next.courses[0]).lock, 92);
+  x.courses[0].pick = null;
+  const cleared = T.parse(raw, x, 'classes').next.courses[0].sections[0];
+  a.deepEqual([cleared.teacher, cleared.lock, cleared.pref, cleared.min], ['', null, 'normal', null]);
 });

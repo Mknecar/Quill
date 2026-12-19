@@ -725,11 +725,92 @@
   const bar = (a, n) =>
     '<div class="bar"><i style="width:' + Math.min(100, n ? (100 * a) / n : 0) + '%"></i></div>';
   const editBid = (r) => b('class-edit', '调整', '', 'small', id(r) + ' ' + attr('key', M.sk(r)));
+  function reviewStrip(check) {
+    const parts = [
+      [check.pending.length, '必修待核'],
+      [check.risk.length, '未超参考线'],
+      [check.unknown.length, '缺历史'],
+      [check.collisions.length, '时间冲突'],
+      [check.missing.length + check.problems.length, '平台待核'],
+      [check.unknownTime.length, '上课时间不全'],
+    ];
+    const flags = parts.filter(([n]) => n).map(([n, label]) => label + ' ' + n);
+    const status = flags.length ? flags.join('　·　') : '未发现明显冲突，请继续核对考试时间和选课资格';
+    const stamp = db.verified?.classes || db.verified?.current;
+    return '<section class="card check-strip"><div class="grow"><strong>' + h(status) + '</strong><p>' +
+      h(stamp ? '班次资料上次导入于 ' + date(stamp) : '按本机草案检查') +
+      '，名额与资格以学校页面为准。</p></div>' +
+      b('review-plan', '检查与备选班', 'check', 'tint') + '</section>';
+  }
+  function checkPlan() {
+    const result = M.review(db);
+    const details = (r, text = '看班次') => b('detail', text, '', 'small', id(r));
+    const show = (title, rows) => rows ? '<h3>' + h(title) + '</h3>' + rows : '';
+    const issues = result.problems.map(x => msg(x, 'caution')).join('') +
+      result.missing.map(r => line(r.name, '未确定平台', details(r, '核对'))).join('') +
+      result.collisions.slice(0, 12).map(x =>
+        line(x.left + ' × ' + x.right, x.kind + '冲突 · ' + x.label)).join('') +
+      (result.collisions.length > 12 ? msg('只列前 12 处冲突，完整情况请看「我的课表」。') : '') +
+      (result.over ? msg('本学期合计 ' + result.credit + ' 学分，高于你的目标 ' + p().limit + ' 学分。', 'caution') : '');
+    const pending = result.pending.map(c =>
+      line(c.name, M.options(c, p().term).length ? '本期有班，未加入草案' : '计划列在本期，尚缺本期班次', details(c))).join('');
+    const occupied = result.all;
+    const risk = [...result.risk, ...result.unknown];
+    const affected = risk.map((r, i) => {
+      const issue = r.forecast.unpriced ? '无可用参考，只预留 ' + r.points + ' 分' :
+        r.points + ' 分' + (r.margin === 0 ? '正好压线' : '，还差 ' + -r.margin + ' 分才压线') + '，同分仍可能落选';
+      const alt = i < 16 && occupied.length <= 50 ? M.backup(db, r, occupied) : null;
+      return line(r.name, issue + (alt ? '。可比较 ' + sectionLabel(alt) + '，参考 ' + F.protectLine(alt) +
+        ' 分' + (E.prepare(alt).missingExam ? '，考试待核' : '') : ''),
+        (alt ? b('preview-backup', '预览备选', '', 'small tint', id(r) + ' ' + attr('key', M.sk(alt))) : '') +
+        details(r));
+    }).join('');
+    const stress = result.groups.filter(g => g.items?.some(r => E.validPoint(r.forecastMin))).map(g => {
+      const cases = E.pressure(g.items.map(r => ({ ...r, min: r.forecastMin })), g.budget);
+      return '<tr><th scope="row">' + h(g.pool === '合计' ? '共用预算' : R.label(g.pool)) +
+        '</th>' + cases.map(v => '<td>' + v.protectedCount + ' / ' + v.known + '</td>').join('') + '</tr>';
+    }).join('');
+    const unknown = [
+      [result.unknownTime, '上课时间不全'],
+      [result.unknownExam, '考试时间不全'],
+      [result.missingCredit, '学分不全'],
+    ].filter(([rows]) => rows.length).map(([rows, label]) => line(label, rows.map(r => r.name).join('、'))).join('');
+    const info = show('先处理规则与冲突', issues) + show('必修待核', pending) + show('可能落选', affected);
+    dialog('检查与备选班', '<div class="plan-check">' +
+      (info || msg('当前草案未发现明显风险。仍需核对本轮名额、报名条件和截止时间。')) +
+      (affected ? msg('仅比较同课程、同平台且按当前分数能严格超过参考线的班次。不会自动换班。') : '') +
+      show('现有分数能留多少余量', stress ? '<table class="margin-check"><thead><tr>' +
+        '<th scope="col">平台</th><th scope="col">高出 ≥1 分</th><th scope="col">≥3 分</th><th scope="col">≥5 分</th>' +
+        '</tr></thead><tbody>' + stress + '</tbody></table>' +
+        msg('表中为达到余量的门数 / 有参考线的门数。不能据此推算中选率。') : '') +
+      show('还要对照学校页面', unknown) + '</div>',
+      b('close', '返回草案', '', 'primary'), true, '只读本机资料 · 预览后仍需你确认');
+  }
+  function previewBackup(c, key) {
+    const result = M.review(db), current = result.items.find(x => x.code === c.code);
+    const alt = M.backup(db, current, result.all);
+    M.assert(alt && M.sk(alt) === key, '备选班已经变化，请重新检查');
+    reviewEdits([{ id: c.code, r: alt }], '原班为 ' + sectionLabel(current) + '，原建议 ' +
+      current.points + ' 分。新班参考 ' + F.protectLine(alt) + ' 分。新建议会按整组预算重算。');
+  }
+  function replayCourse(c) {
+    const r = M.bids(db, false).groups.flatMap(g => g.items || []).find(x => x.code === c.code);
+    M.assert(r, '该课已不在投分列表，请重新检查');
+    const out = F.replay(r, r.evidence);
+    const intro = out.chronological ? '用早年同学期记录预测 ' + out.last + ' 学年同期。' :
+      '在同一份历史里，每次遮住一个班的结果，用其余班预测它。';
+    const content = out.reason ? msg(out.reason) :
+      msg(intro + '每次都不看被测班的最低分和中选人数。') +
+      line('平均相差 ' + out.mae.toFixed(2) + ' 分', out.n + ' 班里，' + out.within + ' 班的误差在 1 分内。') +
+      line('低估 ' + out.under + ' 班', '最大低估 ' + out.maxUnder + ' 分。') +
+      msg('试算只评估历史中心预测，未纳入新学期容量、其他人的出价或本轮总预算。结果不能当作录取率。');
+    dialog('历史预测误差', content, b('close', '返回', '', 'primary'), false, c.name);
+  }
   function bid() {
-    const res = M.bids(db),
+    const res = M.review(db, M.bids(db)),
       rules = R.get(p()),
       hasPoints = rules.platforms.some(R.isBid);
-    const draft = M.schedule(db).filter((r) => !r.confirmed);
+    const draft = res.all.filter((r) => !r.confirmed);
     const groups = res.groups
       .map((g) => {
         const header = g.pool === '合计' ? '共用预算' : R.label(g.pool);
@@ -773,6 +854,8 @@
           if (g.approximate) body += msg('总分或组合数量较大，采用近似分配。分数已核对上下限、锁分和步长。');
           const missing = g.items.filter((r) => r.forecast.unpriced);
           if (missing.length) body += msg(missing.length + ' 门缺少可用历史线，分数仅为预算预留。');
+          if (g.items.some(r => r.provisional))
+            body += msg('还有必修或平台待核，缺历史的班只做初步预留。补齐班次后会重新分配。');
           if (g.summary.impossible.length)
             body += msg(
               g.summary.impossible.map((r) => r.name).join('、') + ' 受上限或锁分限制，可能无法高于参考线。',
@@ -795,7 +878,9 @@
                 const f = r.forecast,
                   m = f.unpriced
                     ? '缺历史数据'
-                    : f.kind + ' · 预测 ' + f.central + ' 分 · 情景 ' + f.low + '–' + f.high;
+                    : f.kind + ' · 预测 ' + f.central + ' 分' +
+                      (r.forecastMin !== f.central ? ' · 分配参考 ' + r.forecastMin + ' 分' : '') +
+                      (E.validPoint(r.enteredMin) ? '' : ' · 情景 ' + f.low + '–' + f.high);
                 const diff =
                   r.margin == null
                     ? '仅预留'
@@ -886,6 +971,7 @@
           (groups || other ? b('bid-csv', '导出建议', 'download', 'primary') : '')
       ) +
       (!p().rules ? msg('当前沿用初始规则，请先核对本校的平台划分和分数。') : '') +
+      (draft.length || res.pending.length ? reviewStrip(res) : '') +
       (res.missing.length
         ? '<section class="card pad">' +
           msg('以下草案未指定有效平台，暂不参与分配。', 'caution') +
@@ -934,7 +1020,8 @@
     return (note ? '<p class="warn-text">' + h(note) + '</p>' : '') +
       '<details><summary style="cursor:pointer">用建议分对照历史</summary><p>同课记录中，' +
       tally(r.evidence) + '。' + (same.length ? '其中同师记录里，' + tally(same) + '。' : '') +
-      '压线仍有风险，班次数不代表本轮中选率。</p></details>';
+      '压线仍有风险，班次数不代表本轮中选率。</p>' +
+       b('replay-course', '看历史预测误差', '', 'link', id(r)) + '</details>';
   }
   function progress() {
     const s = M.progress(db),
@@ -1125,7 +1212,7 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.4.1 · 独立开发的个人规划工具',
+        'Quill · 1.5.0 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
       '<div id="version-controls">' + updateControls() + '</div>' +
@@ -1159,7 +1246,7 @@
       helpItem(
         4,
         '核对冲突和投分',
-        '课表里可以比较可换班次。按同课程、同老师导入历年最低权重，或在班次中手填参考值。没有数据时仅给预算预留。',
+        '先看「检查与备选班」里的必修和冲突，再展开「用建议分对照历史」查看误差。缺少同课数据时分数仅作预留。',
         'nav',
         '看投分',
         attr('tab', 'bid')
@@ -1612,7 +1699,15 @@
         },
         choose ? '已加入草案' : '班次已保存'
       );
-    if (choose && c.pick && c.pick !== key)
+    const changed = old && (old.section !== s.section || E.teacherKey(old.teacher) !== E.teacherKey(s.teacher) ||
+      R.key(old.pool) !== R.key(s.pool));
+    if (changed && (s.min != null || s.lock != null || s.reservePool || s.order != null || s.pref !== 'normal')) {
+      confirmAction('核对班次设置', msg('教师、班号或平台已修改。请核对这些设置是否仍适用于新班次。', 'caution') +
+        line(c.name, [sectionLabel(s), s.pool, '偏好 ' + M.PREF[s.pref],
+          s.lock != null ? '锁定 ' + s.lock + ' 分' : '', s.min != null ? '手录参考 ' + s.min + ' 分' : '',
+          s.reservePool ? '独占预算' : '', s.order != null ? '志愿 ' + s.order : ''].filter(Boolean).join(' · ')),
+        action, '确认新班设置');
+    } else if (choose && c.pick && c.pick !== key)
       confirmAction(
         '替换原有班次',
         msg('将替换 ' + c.name + ' 的原班次，其他课程保持原样。'),
@@ -1675,7 +1770,10 @@
     );
   }
   function reviewEdits(list, summary) {
-    edits = list;
+    edits = list.map(z => ({ ...z, from: course(z.id).pick }));
+    const preview = M.applyEdits(db, edits);
+    const planned = M.bids(preview, false).groups;
+    const original = new Map(M.bids(db, false).groups.flatMap(g => (g.items || []).map(r => [r.code, r.points])));
     dialog(
       '核对调整方案',
       msg(summary) +
@@ -1683,10 +1781,18 @@
           .map((x) =>
             line(
               course(x.id).name,
-              x.r ? '改为 ' + sectionLabel(x.r) + ' · ' + (x.r.time || '时间待定') : '推迟，移出本期草案'
+              x.r ? '改为 ' + sectionLabel(x.r) + ' · ' + (x.r.time || '时间待定') +
+                (E.prepare(x.r).missingExam ? ' · 考试待核' : '') : '推迟，移出本期草案'
             )
           )
           .join('') +
+        (planned.length ? '<h3>调整后重新分配</h3>' + planned.map(g =>
+          line((g.pool === '合计' ? '共用预算' : R.label(g.pool)) + '　' + g.used + ' / ' + g.budget + ' 分',
+            g.items.map(r => {
+              const old = original.get(r.code);
+              return r.name + ' ' + (old != null && old !== r.points ? old + ' → ' : '') + r.points +
+                ' 分' + (r.forecast.unpriced ? '（预留）' : r.margin <= 0 ? '（未严格超过）' : '');
+            }).join('、'))).join('') : '') +
         msg('只更新本机草案。核对班次后，需到教务系统自行选课。'),
       cancel + b('apply-edits', '应用到草案', 'check', 'primary')
     );
@@ -1740,13 +1846,18 @@
         a.section,
         a.teacher,
         a.pool,
-        a.points,
+        a.provisional ? '' : a.points,
         a.forecast.central,
         a.forecast.unpriced ? '仅作预留' : a.forecast.kind,
         a.windowPolicy.label,
         '按权重投分',
         '',
         a.policy.note,
+        a.forecastMin,
+        a.margin,
+        a.provisional ? '待补全草案' : a.forecast.unpriced ? '无历史，仅预留' :
+          a.margin <= 0 ? '未严格超过参考线' : '仍须核对资格和容量',
+        a.provisional ? a.points : '',
       ])
     );
     for (const g of r.other) {
@@ -1765,6 +1876,10 @@
           R.METHODS[a.policy.method],
           a.policy.method === 'rank' ? n : '',
           a.policy.note,
+          '',
+          '',
+          '',
+          '',
         ]);
       }
     }
@@ -1782,13 +1897,48 @@
         '选课方式',
         '志愿顺序',
         '备注',
+        '分配参考',
+        '高出参考分数',
+        '需核对事项',
+        '暂留预算',
       ],
       ...rows,
     ]);
   }
-  let importOrigin = '',
-    columnDraft = null;
+  let importOrigin = '', columnDraft = null;
+  let importRevision = 0, fileRevision = 0, loading = false;
+  function invalidatePreview() {
+    importRevision++;
+    preview = null;
+    if ($('#preview')) $('#preview').innerHTML = '';
+    if ($('#import-entry')?.hidden) {
+      $('#import-entry').hidden = false;
+      $('.modal-actions').innerHTML = cancel + b('preview', '预览数据', 'eye', 'primary');
+    }
+  }
+  function setImportBusy(flag) {
+    loading = flag;
+    for (const el of $$('#modal [data-act="preview"], #modal [data-act="map-columns"], #modal [data-act="commit-import"]')) {
+      el.disabled = flag;
+      if (el.dataset.act === 'preview') el.innerHTML = I('eye') + (flag ? '正在读取…' : '预览数据');
+    }
+  }
+  async function loadSource(read) {
+    const ticket = ++fileRevision;
+    const holder = $('#file');
+    const current = () => modal.open && holder === $('#file') && ticket === fileRevision;
+    invalidateMapping();
+    setImportBusy(true);
+    try {
+      await read(current);
+    } catch (e) {
+      if (current()) throw e;
+    } finally {
+      if (current()) setImportBusy(false);
+    }
+  }
   function invalidateMapping() {
+    invalidatePreview();
     columnDraft = null;
     if ($('#mappings')) $('#mappings').innerHTML = '';
   }
@@ -1798,24 +1948,26 @@
     return rows;
   }
   async function mappingFor(rows, at = -1) {
-    const node = $('#mappings'),
+    const node = $('#mappings'), revision = importRevision,
       kind = v('kind'),
       found = T.detect(rows, at);
     const scope = importOrigin || 'manual|' + (p().school.url || p().school.name);
     const id = await A.fingerprint(found.raw, scope, kind);
-    if (!node || node !== $('#mappings') || kind !== v('kind')) return null;
+    if (!modal.open || revision !== importRevision || !node || node !== $('#mappings') || kind !== v('kind')) return null;
     const saved = id ? db.layouts.find((l) => l.id === id && l.cols.length === found.raw.length) : null;
     if (saved) found.cols = saved.cols.map((col, i) => (found.blocked[i] ? '' : col));
     return { ...found, id, saved: !!saved, remember: false, custom: false };
   }
   async function openMapper(at = -1) {
+    if (loading) return;
+    invalidatePreview();
     const rows = tableRows(),
       map = columnDraft && at < 0 ? columnDraft : await mappingFor(rows, at);
     if (!map) return;
     columnDraft = map;
     const choice = opt('', '跳过这列', '') + options(A.titles, '');
     const panel = $('#mappings');
-    const relevant = map.labels.slice(0, 319).map((name, i) => {
+    const relevant = map.labels.slice(0, 320).map((name, i) => {
       if (map.blocked[i])
         return (
           '<div class="mapping-row"><small>第 ' +
@@ -1860,9 +2012,11 @@
     panel.scrollIntoView({ block: 'start' });
   }
   async function prepareImport() {
+    if (loading) return;
+    const revision = ++importRevision;
     const rows = tableRows(),
       draft = columnDraft || (await mappingFor(rows));
-    if (!draft) return;
+    if (!draft || revision !== importRevision || loading || !modal.open) return;
     const fields = $$('.map-col');
     if (fields.length) {
       for (const el of fields) draft.cols[+el.dataset.index] = el.value;
@@ -1878,12 +2032,10 @@
       await openMapper();
       throw Error('没能确定表头，请指定课程代码和名称，或平台名称与选课方式。');
     }
-    if (draft.custom) {
-      const used = draft.cols.filter(Boolean);
-      M.assert(
-        new Set(used).size === used.length,
-        '多个源列指向同一字段，请只保留一个，其余选「跳过这列」。'
-      );
+    const conflict = A.conflictMessage(draft.cols, rows[draft.at]);
+    if (conflict) {
+      if (!fields.length) await openMapper();
+      throw Error(conflict);
     }
     const result = T.parse(rows, db, v('kind'), +v('defaultTerm'), draft);
     if (draft.custom && draft.id) {
@@ -1900,6 +2052,9 @@
     previewData(result);
   }
   function importer(kind = 'auto', tables = null, origin = '') {
+    fileRevision++;
+    importRevision++;
+    loading = false;
     importOrigin = origin;
     columnDraft = null;
     importBook = null;
@@ -1962,31 +2117,31 @@
   }
   async function loadFile(file) {
     if (!file) return;
-    M.assert(file.size <= Workbook.max, '文件过大，请拆分为 12 MB 以内的表格');
-    const input = $('#file'),
-      buffer = await file.arrayBuffer();
-    if (!modal.open || input !== $('#file')) return;
-    const name = file.name.toLowerCase();
-    matrix = null;
-    importBook = null;
-    importOrigin = '';
-    invalidateMapping();
-    $('#sheets').innerHTML = '';
-    find('paste').value = '';
-    if (name.endsWith('.xlsx')) {
-      const book = await Workbook.open(buffer),
-        rows = await book.rows(0);
-      if (!modal.open || input !== $('#file')) return;
-      importBook = book;
-      matrix = rows;
-      showSheets();
-    } else {
-      M.assert(/\.(csv|txt|tsv)$/.test(name), '请使用 .xlsx 工作簿或 CSV 文本');
-      find('paste').value = Workbook.text(buffer);
-    }
+    await loadSource(async current => {
+      matrix = importBook = null;
+      importOrigin = '';
+      $('#sheets').innerHTML = '';
+      find('paste').value = '';
+      M.assert(file.size <= Workbook.max, '文件过大，请拆分为 12 MB 以内的表格');
+      const buffer = await file.arrayBuffer();
+      if (!current()) return;
+      const name = file.name.toLowerCase();
+      if (name.endsWith('.xlsx')) {
+        const book = await Workbook.open(buffer);
+        if (!current()) return;
+        const rows = await book.rows(0);
+        if (!current()) return;
+        importBook = book;
+        matrix = rows;
+        showSheets();
+      } else {
+        M.assert(/\.(csv|txt|tsv)$/.test(name), '请使用 .xlsx 工作簿或 CSV 文本');
+        find('paste').value = Workbook.text(buffer);
+      }
+    });
   }
   function previewData(result) {
-    preview = result;
+    preview = { ...result, revision: importRevision };
     const { changes, notes, errors, kind, identical } = result;
     const report =
       '<div class="heading"><h3>' +
@@ -2049,15 +2204,17 @@
   }
   async function restoreFile(file) {
     if (!file) return;
+    const ticket = ++fileRevision;
     M.assert(file.size <= Workbook.max, '备份文件过大');
     const holder = $('#restore-file');
     let value;
     try {
       value = M.check(JSON.parse(await file.text()));
     } catch (e) {
+      if (ticket !== fileRevision || !modal.open || holder !== $('#restore-file')) return;
       throw Error('无法恢复，请检查是否为完整的 Quill 备份。' + (e instanceof SyntaxError ? '' : e.message));
     }
-    if (!modal.open || holder !== $('#restore-file')) return;
+    if (ticket !== fileRevision || !modal.open || holder !== $('#restore-file')) return;
     confirmAction(
       '确认恢复备份',
       line(
@@ -2246,6 +2403,15 @@
         case 'suggest':
           suggest();
           break;
+        case 'review-plan':
+          checkPlan();
+          break;
+        case 'replay-course':
+          replayCourse(c);
+          break;
+        case 'preview-backup':
+          previewBackup(c, d.key);
+          break;
         case 'avoid':
           avoid();
           break;
@@ -2253,12 +2419,7 @@
           fallback(d.pool);
           break;
         case 'apply-edits':
-          change((x) => {
-            for (const z of edits) {
-              const c = x.courses.find((y) => y.code === z.id);
-              c.pick = z.r ? M.sk(z.r) : null;
-            }
-          }, '已更新草案');
+          apply(M.applyEdits(db, edits), '已更新草案');
           break;
         case 'demo':
           demoMode(true);
@@ -2290,13 +2451,12 @@
           await prepareImport();
           break;
         case 'back-preview':
-          $('#import-entry').hidden = false;
-          $('#preview').innerHTML = '';
-          $('.modal-actions').innerHTML = cancel + b('preview', '预览数据', 'eye', 'primary');
+          invalidatePreview();
           break;
         case 'commit-import': {
           M.assert(
-            preview && !preview.errors.length && (preview.changes.length || preview.identical),
+            preview && preview.revision === importRevision && !loading && $('#import-entry')?.hidden &&
+              !preview.errors.length && (preview.changes.length || preview.identical),
             '请先预览有效数据'
           );
           const count = preview.changes.length;
@@ -2396,10 +2556,10 @@
       $('#course-list').innerHTML = listContent();
     }
     if (el.id === 'paste') {
+      fileRevision++;
       invalidateMapping();
+      setImportBusy(false);
       importOrigin = '';
-    }
-    if (el.id === 'paste' && matrix) {
       matrix = importBook = null;
       $('#sheets').innerHTML = '';
       $('#file').value = '';
@@ -2431,16 +2591,19 @@
       if (el.id === 'file') await loadFile(el.files[0]);
       if (el.name === 'header-row') await openMapper(+el.value);
       if (el.name === 'kind') invalidateMapping();
+      if (el.name === 'defaultTerm' || el.name === 'remember-cols' || el.classList.contains('map-col'))
+        invalidatePreview();
       if (el.id === 'restore-file') await restoreFile(el.files[0]);
       if (el.name === 'sheet') {
-        const i = +el.value;
+        const i = +el.value, book = importBook;
         matrix = null;
-        invalidateMapping();
-        const rows = await importBook.rows(i);
-        if (el === find('sheet') && +el.value === i) {
+        $('#sheet-info').textContent = '正在读取…';
+        await loadSource(async current => {
+          const rows = await book.rows(i);
+          if (!current() || book !== importBook || el !== find('sheet') || +el.value !== i) return;
           matrix = rows;
           $('#sheet-info').textContent = '已读 ' + matrix.length + ' 行，含表头';
-        }
+        });
       }
     } catch (e) {
       fail(e);
@@ -2455,6 +2618,9 @@
   });
   modal.addEventListener('close', () => {
     if (modal.open) return;
+    fileRevision++;
+    importRevision++;
+    loading = false;
     preview = null;
     pending = null;
     edits = null;

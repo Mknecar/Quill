@@ -139,6 +139,30 @@ function workbook() {
     await includes('main', '其中同师记录里');
     await includes('main', '压线仍有风险');
     await includes('main', '还差');
+    await act('replay-course');
+    await includes('dialog', '平均相差');
+    await includes('dialog', '早年同学期');
+    await act('close');
+    await act('review-plan');
+    await includes('dialog', '现有分数能留多少余量');
+    await includes('dialog', '庚老师');
+    for (const width of [360, 768, 1340]) {
+      await pg.setViewportSize({ width, height: 815 });
+      a.ok(await pg.locator('.modal-body').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    }
+    await act('preview-backup');
+    await includes('dialog', '调整后重新分配');
+    await includes('dialog', 'A 平台');
+    await includes('dialog', 'B 平台');
+    await includes('dialog', '→');
+    await act('close');
+    await includes('main', '己老师');
+    await act('review-plan');
+    await act('preview-backup');
+    await act('apply-edits');
+    await includes('main', '庚老师');
+    await act('undo');
+    await includes('main', '己老师');
     await act('fallback');
     await act('apply-edits');
     await nav('calendar');
@@ -158,6 +182,34 @@ function workbook() {
     await act('save-profile');
     a.equal((await read()).profile.year, 2030);
     await act('import');
+    const times = '课程序号,课程名称,教师,学期,平台,上课时间,考试时间\n' +
+      'DELAY.01,时序核对,甲,4,A,周一1-2节 1-6周,2032-06-02 09:00-11:00';
+    await fill('paste', times.replace('06-02','06-01'));
+    await pg.evaluate(() => {
+      const original = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = async function() {
+        File.prototype.arrayBuffer = original;
+        await new Promise(resolve => { window.finishRead = resolve; });
+        return original.call(this);
+      };
+    });
+    await pg.locator('#file').setInputFiles({
+      name:'slow.csv', mimeType:'text/csv', buffer:Buffer.from(times.replace('06-02','06-03')),
+    });
+    await pg.waitForFunction(() => !!window.finishRead);
+    a.equal(await pg.locator('[data-act=preview]').isDisabled(), true);
+    await fill('paste', times);
+    await pg.evaluate(() => window.finishRead());
+    await act('preview');
+    await pg.locator('[data-act=commit-import]').waitFor();
+    await includes('#preview', '2032-06-02');
+    await act('back-preview');
+    await fill('paste', times.replace('06-02','06-04'));
+    await act('preview');
+    await pg.locator('[data-act=commit-import]').waitFor();
+    await includes('#preview', '2032-06-04');
+    await act('back-preview');
+    a.equal((await read()).courses.length, 0);
     await pg.locator('#file').setInputFiles({
       name: '课程.xlsx',
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

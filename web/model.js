@@ -246,7 +246,14 @@ const Model = (() => {
       const policy = R.effective(db.profile, r.pool),
         bid = R.isBid(policy);
       const history = bid ? map.get(r.code) || [] : [];
-      const list = history.filter((h) => h.min <= policy.budget);
+      const verified = history.filter(h => {
+        const date = h.year?.match(/^(\d{4})-(\d{4})-([12])$/);
+        if (!date) return true;
+        const season = (r.t ?? db.profile.term) % 2 ? 1 : 2;
+        const academicYear = db.profile.year + Math.floor(((r.t ?? db.profile.term) - 1) / 2);
+        return +date[2] === +date[1] + 1 && +date[3] === season && +date[1] < academicYear;
+      });
+      const list = verified.filter(h => h.min <= policy.budget);
       const outside = bid && E.present(r.enteredMin) && r.enteredMin > policy.budget;
       const x = { ...r, policy, enteredMin: bid && !outside ? r.enteredMin : null };
       const f = F.predict(x, outside ? [] : list);
@@ -267,9 +274,8 @@ const Model = (() => {
         min: outside ? null : (x.enteredMin ?? exact?.min ?? null),
         referenceWarning: outside
           ? '手录参考超过当前总分，已停用'
-          : list.length !== history.length
-            ? '已忽略超过当前总分的历史'
-            : '',
+          : [verified.length !== history.length ? '已排除非往年同期记录' : '',
+              list.length !== verified.length ? '已忽略超过当前总分的历史' : ''].filter(Boolean).join(' · '),
         pool: policy?.name || r.pool,
       };
     };
@@ -301,7 +307,12 @@ const Model = (() => {
     }
     return errors;
   }
-  function bids(db) {
+  function missingMust(db) {
+    const t = db.profile.term;
+    return db.courses.filter(c => c.type === '必修' && !closed(c) && !c.pick &&
+      c.status !== 'omit' && (c.terms.includes(t) || options(c, t).length));
+  }
+  function bids(db, includeFallback = true) {
     const p = db.profile,
       rules = R.get(p),
       t = p.term,
@@ -310,6 +321,18 @@ const Model = (() => {
     const draft = all.filter((r) => !r.confirmed).map(price),
       excluded = all.filter((r) => r.confirmed),
       missing = draft.filter((r) => !r.policy);
+    const pending = missingMust(db);
+    const needs = new Set();
+    for (const c of pending) {
+      const choices = options(c, t);
+      if (!choices.length) needs.add(null);
+      for (const s of choices) {
+        const rule = R.effective(p, s.pool);
+        if (!rule || R.isBid(rule)) needs.add(rule?.name ?? null);
+      }
+    }
+    for (const r of draft) r.incomplete = needs.has(null) || needs.has(r.pool) ||
+      (rules.shared && needs.size > 0) || missing.length > 0;
     const grouped = new Map(),
       other = [];
     for (const x of rules.platforms) {
@@ -358,11 +381,11 @@ const Model = (() => {
       if (exclusive && list.length > 1)
         return { ...base, error: exclusive.name + ' 已设为独占预算，请先移出共用该预算的其他草案或取消独占' };
       if (base.problems.length) return { ...base, error: base.problems.join('。') };
-      const result = F.solve(list, p.mode, false, budget)[0],
-        summary = F.summarize(list, budget);
+      const result = F.solve(list, p.mode, false, budget)[0];
       if (result.error) return { ...base, error: result.error };
+      const summary = F.summarize(result.items, budget);
       let fallback = null;
-      if (summary.short && list.length <= 40 && !base.full) {
+      if (includeFallback && summary.short && list.length <= 40 && !base.full) {
         const alt = Object.create(null);
         for (const current of list) {
           const c = byCode.get(current.code);
@@ -372,7 +395,7 @@ const Model = (() => {
             .filter((r) => r.policy?.name === current.policy.name && R.isBid(r.policy));
         }
         fallback = F.fallback(
-          list,
+          result.items,
           alt,
           all.filter((a) => !list.some((b) => b.code === a.code)),
           budget
@@ -380,7 +403,83 @@ const Model = (() => {
       }
       return { ...result, ...base, summary, fallback };
     });
-    return { groups, other, missing, excluded };
+    return { groups, other, missing, excluded, pending };
+  }
+  function review(db, result = bids(db, false)) {
+    const all = schedule(db);
+    const inspect = E.inspect(all, db.profile.limit ?? Infinity);
+    const items = result.groups.flatMap(g => g.items || []);
+    const risk = items.filter(r => !r.forecast.unpriced && r.margin <= 0);
+    const unknown = items.filter(r => r.forecast.unpriced);
+    const problems = result.groups.flatMap(g => g.error ? [g.error] : [])
+      .concat(result.other.flatMap(g => g.problems));
+    return { ...inspect, ...result, all, items, risk, unknown, problems };
+  }
+  // 只给出能以原分数严格超过其参考线的同课班次。切换前还要对整份草案试算。
+  function backup(db, current, all = schedule(db)) {
+    if (!current || !R.isBid(current.policy) || pinned(current, current.policy)) return null;
+    const c = db.courses.find(v => v.code === current.code);
+    if (!c || c.pick !== sk(current)) return null;
+    const t = db.profile.term, price = priced(db), overlaps = E.conflictChecker();
+    const eligible = options(c, t).filter(s => sk(s) !== c.pick && swappable(db, current, s));
+    if (eligible.length > 0 && (db.history.length * eligible.length > 2500000 ||
+        all.length * eligible.length > 100000)) return null;
+    const choices = eligible.map(s => price(row(c, s, t))).filter(r => {
+      const threshold = F.protectLine(r);
+      return E.validPoint(threshold) && threshold < current.points &&
+        (!E.validPoint(current.forecastMin) || threshold < current.forecastMin) &&
+        !all.some(other => other.code !== c.code && overlaps(other, r));
+    });
+    const rank = r => r.pref === 'keep' ? 2 : r.pref === 'red' ? 1 : 0;
+    return choices.sort((a, b) => rank(b) - rank(a) ||
+      Number(E.prepare(a).missingExam) - Number(E.prepare(b).missingExam) ||
+      F.target(a) - F.target(b) || a.uid.localeCompare(b.uid))[0] || null;
+  }
+  function pinned(r, policy) {
+    return !policy || r.confirmed || r.pref === 'keep' ||
+      (R.isBid(policy) && (E.present(r.lock) || r.reservePool));
+  }
+  function swappable(db, source, to) {
+    const policy = R.effective(db.profile, source.pool);
+    if (pinned(source, policy) || to.term !== db.profile.term || to.pref === 'black') return false;
+    if (R.effective(db.profile, to.pool)?.name !== policy.name) return false;
+    if (R.isBid(policy) && (to.reservePool || E.present(to.lock))) return false;
+    if (policy.method === 'rank' && to.order !== source.order) return false;
+    return !E.prepare(to).missingTime;
+  }
+  // 总是从当前资料重新取目标班。避免用预览对象覆盖后来的锁分、平台、教师或志愿。
+  function applyEdits(db, edits) {
+    const copy = structuredClone(db);
+    const updated = new Set();
+    const t = db.profile.term;
+    for (const { id, r, from } of edits) {
+      const c = copy.courses.find(x => x.code === id);
+      assert(c && !updated.has(id) && active(c, t) && !closed(c), '原草案已经变更，请重新比较');
+      const current = row(c, picked(c), t);
+      assert(!from || from === c.pick, '原班次已经变更，请重新比较');
+      assert(!pinned(current, R.effective(db.profile, current.pool)), '已锁定、必保、独占或未确定平台，无法自动调整');
+      if (!r) {
+        assert(!current.must && current.canDelay, '必修或无后续窗口的课程不能自动推迟');
+        c.pick = null;
+      } else {
+        const dest = c.sections.find(s => sk(s) === sk(r));
+        assert(r.code === id && dest && sk(dest) !== c.pick && swappable(db, current, dest) &&
+          ['teacher', 'time', 'exam', 'pref', 'pool', 'order'].every(k => dest[k] === r[k]),
+          '目标班次、时间或平台规则已经改变，请重新比较');
+        select(c, dest);
+      }
+      updated.add(id);
+    }
+    const next = check(copy);
+    const list = schedule(next), clash = E.conflictChecker();
+    for (const c of list) if (updated.has(c.code))
+      assert(!list.some(d => c !== d && clash(c, d)), '调整后仍有已知时间冲突，请重新比较');
+    const result = bids(next, false);
+    const error = result.groups.find(x => x.error)?.error ||
+      result.other.flatMap(g => g.problems)[0] ||
+      (result.missing.length ? '请先确定所有拟选课程的平台' : '');
+    assert(!error, error);
+    return next;
   }
   function avoid(db) {
     const t = db.profile.term,
@@ -389,19 +488,12 @@ const Model = (() => {
     const list = schedule(db);
     assert(list.length <= 50, '一次最多比较 50 门课，请分批规划');
     const buckets = list.map((r) => {
-      const scoring = R.isBid(R.effective(db.profile, r.pool));
-      const fixed = r.confirmed || r.pref === 'keep' || (scoring && (E.present(r.lock) || r.reservePool));
+      const fixed = pinned(r, R.effective(db.profile, r.pool));
       const choices = fixed
         ? [r]
         : options(byCode.get(r.code), t)
-            .filter(
-              (s) =>
-                s.pool === r.pool &&
-                s.pref !== 'black' &&
-                (!scoring || !s.reservePool || sk(s) === byCode.get(r.code).pick) &&
-                (!scoring || !E.present(s.lock) || sk(s) === byCode.get(r.code).pick)
-            )
-            .map((s) => row(byCode.get(r.code), s, t));
+            .filter(s => (sk(s) === byCode.get(r.code).pick && s.pref !== 'black') || swappable(db, r, s))
+            .map(s => row(byCode.get(r.code), s, t));
       return {
         id: r.id,
         choices: choices
@@ -542,7 +634,10 @@ const Model = (() => {
     schedule,
     priced,
     bids,
+    review,
+    backup,
     avoid,
+    applyEdits,
     progress,
     subset,
     suggest,

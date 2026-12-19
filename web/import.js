@@ -97,6 +97,22 @@ const Tables = (() => {
       .replace(/[\s第]/g, '')
       .replace(/学期$/, '');
   }
+  function combinedTerm(year, term) {
+    const rawYear = label(year).replace(/[–—~至/]/g, '-').replace(/学年|年度/g, '');
+    const part = label(term).replace(/[–—]/g, '-');
+    if (!rawYear || !part) return part;
+    const dates = rawYear.match(/^(\d{4})(?:-(\d{4}))?$/);
+    if (!dates) {
+      assert(!/^[12一二上下春秋](季)?$/.test(part), '学年与学期组合无法识别，请核对学年列');
+      return part;
+    }
+    const start = +dates[1];
+    assert(!dates[2] || +dates[2] === start + 1, '学年区间不连续');
+    if (/^[12一二上下春秋](季)?$/.test(part))
+      return start + '-' + (start + 1) + '-' + (/^[1一上秋]/.test(part) ? 1 : 2);
+    if (/^\d{4}/.test(part)) assert(+part.slice(0, 4) === start, '学年与学期列的年份冲突');
+    return part;
+  }
   function termList(v, p, multi = false) {
     let s = label(v);
     if (!s || ['未定', '待定', '不限', '-', '跨学期', '待核'].includes(s)) return [];
@@ -170,6 +186,8 @@ const Tables = (() => {
         cols.every((x, i) => !x || (Object.hasOwn(A.titles, x) && !found.blocked[i])),
       '列对应已改变，请重新识别'
     );
+    const ambiguous = A.conflictMessage(cols, rows[at]);
+    assert(!ambiguous, ambiguous);
     const fields = new Set(cols.filter(Boolean)),
       kind = mode === 'auto' ? kindsOf(fields) : mode,
       p = db.profile;
@@ -194,6 +212,7 @@ const Tables = (() => {
       .map((c, i) => [c, i])
       .filter(([c]) => c === 'score')
       .sort((a, b) => +key(rows[at][b[1]]).includes('最终') - +key(rows[at][a[1]]).includes('最终'));
+    if (scoreCol.length > 1) notes.add('多个成绩列已采用「最终成绩」，请核对。');
     for (let n = at + 1; n < rows.length; n++) {
       const line = rows[n];
       if (!Array.isArray(line) || !line.some((x) => String(x ?? '').trim())) continue;
@@ -221,7 +240,7 @@ const Tables = (() => {
             code,
             teacher,
             section: r.section,
-            year: r.year || r.term,
+            year: r.term ? combinedTerm(r.year, r.term) : r.year,
             min: r.min,
             count: r.count,
           });
@@ -257,9 +276,8 @@ const Tables = (() => {
         if (isPlan || !prior || c.type === '待核')
           c.type = nature(r.type || '') || nature(r.group || '') || c.type || '待核';
         if (r.group && (isPlan || !prior || c.group === '未分组')) c.group = r.group;
-        if (r.terms || (isPlan && r.term)) c.terms = termList(r.terms || r.term, p, true);
-        let v = r.term || '';
-        if (r.year && /^[12上下]$/.test(v)) v = r.year + '-' + v;
+        const v = combinedTerm(r.year, r.term);
+        if (r.terms || (isPlan && v)) c.terms = termList(r.terms || v, p, true);
         const parsed = isPlan ? null : termList(v, p)[0],
           t = parsed || defaultTerm;
         const status = state(r, kind),
@@ -268,6 +286,11 @@ const Tables = (() => {
           if (!parsed) fallback++;
         } else if ((status === 'done' || status === 'failed') && !parsed && !c.taken) {
           notes.add('部分已出成绩的课程缺实际修读学期，计入进度后保留学期待核');
+        }
+        if (kind === 'current') {
+          assert(!seen.has(code), '已选课表中同一课程有多行，无法确定当前班次。请保留实际班次，同班多个时段用分号合并，候选班请选「教学班」。');
+          seen.add(code);
+          assert(['taking', 'assigned', 'done'].includes(status), '已选课表中含未选或未通过课程，请核对导入类型');
         }
         const duplicate = code + '@' + (hasSection ? t + '|' + (r.section || '') : '');
         assert(!seen.has(duplicate), '同一课程出现多次，请为不同班次补课程序号，重修记录请保留一条');
@@ -282,25 +305,35 @@ const Tables = (() => {
           let s = { ...old, term: t, section: number };
           for (const f of ['capacity', 'time', 'place', 'min', 'exam']) {
             if (r[f]) s[f] = r[f];
-            else if (kind === 'classes' && fields.has(f) && f !== 'min' && old?.[f]) {
+            else if (fields.has(f) && f !== 'min' && old?.[f]) {
               s[f] = null;
               notes.add('部分班次表格中的时间、考场或容量已留空，原值将清除，请核对');
             }
           }
           if (r.date && r.exam && !r.exam.includes(r.date)) s.exam = r.date + ' ' + r.exam;
-          if (teacher) {
-            if (old?.teacher && E.teacherKey(old.teacher) !== E.teacherKey(teacher)) {
-              assert(M.sk(old) !== c.pick, '已选班次的教师变更，请先核对并移出原草案');
+          if (fields.has('teacher')) {
+            if (old && E.teacherKey(old.teacher) !== E.teacherKey(teacher) &&
+                (old.teacher || old.pref !== 'normal' || old.lock != null || old.min != null || old.reservePool)) {
+              assert(M.sk(old) !== c.pick, '已选班次的教师变更或留空，请先核对教师并移出原草案，或在列对应中跳过该列');
               s.min = r.min || null;
               s.pref = 'normal';
               s.lock = null;
+              s.order = null;
               s.reservePool = false;
-              notes.add('部分班次换了教师，已清除原班次偏好、锁分和参考线');
+              notes.add('部分班次教师变更或留空，已清除原班次偏好、锁分、排序和参考线');
             }
             s.teacher = teacher;
           }
-          if (r.pool) {
+          if (fields.has('pool')) {
             s.pool = R.poolText(r.pool);
+            if (old?.pool && R.key(old.pool) !== R.key(s.pool)) {
+              assert(M.sk(old) !== c.pick, '已选班次的平台变更，请先核对并移出原草案');
+              s.lock = null;
+              s.reservePool = false;
+              s.order = null;
+              s.min = r.min || null;
+              notes.add('部分班次更换了平台，已移除原平台的锁分、独占、排序和参考线');
+            }
             if (!R.resolve(R.get(p), s.pool))
               notes.add('存在未配置的平台，导入后可在「学校与规则」中按表格名称添加。');
           }
@@ -308,7 +341,9 @@ const Tables = (() => {
           s = M.section(s, p.count);
           M.addSection(c, s);
           if (kind === 'current' && c.status !== 'done') c.pick = M.sk(s);
-          info.push(E.termLabel(t), s.section, s.teacher, s.pool ? R.label(s.pool) : '平台待核', s.time);
+          info.push(E.termLabel(t), s.section, s.teacher || '教师待定', s.pool ? R.label(s.pool) : '平台待核',
+            s.time || '时间待定', s.exam ? '考试 ' + s.exam : '考试待定',
+            s.min != null ? '参考 ' + s.min + ' 分' : '', s.capacity != null ? '容量 ' + s.capacity : '');
         }
         if (
           status &&

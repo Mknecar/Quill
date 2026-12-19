@@ -12,7 +12,15 @@
 
 你也可以拿它把课排一遍，看看还差多少学分、哪两门撞了、哪些平台根本不用投分。至于我那八门课的经历，大家看个乐子就行，别亲自复刻了。
 
-## 1.4.1 更新
+## 1.5.0 更新
+
+给你留了 5 分，先别急着骂我。假如一个平台每次加 15 分，另一个每次加 20 分，45 加 40 能让两门都超过参考线，硬凑 90 反而要从必保课上砍掉 15 分。学校允许留分时，Quill 会优先保住该保的课。
+
+- 在「投分建议」点「检查与备选班」，先看漏掉的必修、冲突和压线风险。遇到合适的同课备选班，能先看换完以后整组怎么分，再决定要不要换。
+- 展开「用建议分对照历史」，点「看历史预测误差」。有可比的多年同期记录就拿最近一年验算。样本太少会直说，没人能提前知道这轮的真实分数线。
+- 修正周次写在星期前面的识别、重复预算列、上下学期混淆和旧表格覆盖新预览等问题。原来的课程、偏好和锁分继续保留。
+
+### 1.4.1 教务窗口
 
 暂时离开时，在教务窗口点「收起教务」，回来点「返回教务」就能继续。主窗口点 × 可选择收起到系统托盘，双击桌面图标恢复原窗口。学校会话到期仍需重新登录。
 
@@ -36,9 +44,9 @@
 
 ## 先下哪个？
 
-用 Windows 电脑的同学，直接下 **[Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.4.1/Quill-1.4.1-Setup-x64.exe)**，双击「安装并打开」。安装包未签名。如果 Windows 拦截，保留系统保护，改用下面的免安装单页。想先试试就点「体验示例」，随便折腾，退出就清空。
+用 Windows 电脑的同学，直接下 **[Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.5.0/Quill-1.5.0-Setup-x64.exe)**，双击「安装并打开」。安装包未签名。如果 Windows 拦截，保留系统保护，改用下面的免安装单页。想先试试就点「体验示例」，随便折腾，退出就清空。
 
-[全部下载和校验值](https://github.com/Mknecar/Quill/releases/latest) · [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.4.1/Quill-1.4.1-Offline.html) · [使用说明](docs/quickstart.md)
+[全部下载和校验值](https://github.com/Mknecar/Quill/releases/latest) · [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.5.0/Quill-1.5.0-Offline.html) · [使用说明](docs/quickstart.md)
 
 ![用虚构学校演示，两个平台共用分数，另两个分别抽签和填志愿](docs/school.png)
 
@@ -61,9 +69,9 @@
 
 | 文件 | 怎么用 |
 | --- | --- |
-| `Quill-1.4.1-Setup-x64.exe` | Windows 10/11 x64。更新前建议备份，退出旧版后运行安装包。 |
-| `Quill-1.4.1-Portable-x64.zip` | 完整解压，双击 `Quill.exe`。和安装版共用当前 Windows 用户的规划。 |
-| `Quill-1.4.1-Offline.html` | 保存到固定位置，用新版 Edge 或 Chrome 打开。只支持手动导入，独立保存资料。 |
+| `Quill-1.5.0-Setup-x64.exe` | Windows 10/11 x64。更新前建议备份，退出旧版后运行安装包。 |
+| `Quill-1.5.0-Portable-x64.zip` | 完整解压，双击 `Quill.exe`。和安装版共用当前 Windows 用户的规划。 |
+| `Quill-1.5.0-Offline.html` | 保存到固定位置，用新版 Edge 或 Chrome 打开。只支持手动导入，独立保存资料。 |
 
 桌面版使用 .NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。无需开发工具或 API 密钥。安装包未做发布者代码签名，请核实下载来源和校验值。
 

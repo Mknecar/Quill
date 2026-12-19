@@ -211,7 +211,7 @@ const SchoolUI = (api) => {
       form.platforms.map(row).join('') +
       '</div>' +
       (count < R.MAX_PLATFORMS ? b('rule-add', '再加一个平台', 'add', 'tint full') : '') +
-      '<p class="sub">名称应与开课表一致。改名会同步已有班次。单平台统一处理本学期所有草案，多个平台需要明确归属。已修、在修和代选不占投分。</p>';
+      '<p class="sub">名称应与开课表一致。改名会同步已有班次。单平台可补全空白归属，明确写了其他名称或设有多个平台时请核对归属。已修、在修和代选不占投分。</p>';
     $('.modal-body').scrollTop = s;
   }
   function editor(preset = '', focus = '') {
