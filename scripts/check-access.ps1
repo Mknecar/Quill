@@ -9,7 +9,7 @@ Push-Location -LiteralPath $project
 try{
     $root=(Resolve-Path -LiteralPath $TestPath).Path
     $env:TEMP=$env:TMP=$root
-    $archive=Join-Path $project 'dist/Quill-1.4.0-Portable-x64.zip'
+    $archive=Join-Path $project 'dist/Quill-1.4.1-Portable-x64.zip'
     $fixture=Join-Path $root ('access-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
     [IO.Compression.ZipFile]::ExtractToDirectory($archive,$fixture)
     $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

@@ -34,13 +34,70 @@ namespace Quill {
                         var handle=app.Handle;
                         app.BeginInvoke((Action)async delegate { await app.Start(); });
                         Application.Run();
-                    } else Application.Run(app);
+                    } else {
+                        string role=@"Local\QuillPublic_"+System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+                        bool first;
+                        using(var guard=new System.Threading.Mutex(true,role,out first))
+                        using(var front=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,role+"_front")){
+                            if(!first){front.Set();return 0;}
+                            var handle=app.Handle;
+                            var wait=System.Threading.ThreadPool.RegisterWaitForSingleObject(front,delegate(object state,bool timed){
+                                try{app.BeginInvoke((Action)app.RestoreDesk);}catch(InvalidOperationException){}
+                            },null,-1,false);
+                            try{Application.Run(app);}finally{wait.Unregister(null);guard.ReleaseMutex();}
+                        }
+                    }
                     return app.Result;
                 }
             }catch(Exception ex){
                 if(!test)MessageBox.Show("Quill 无法正常启动。请检查安装文件和数据目录，或等待安装结束后重试。\n"+ex.Message,Ui.Name,MessageBoxButtons.OK,MessageBoxIcon.Warning);
                 return 2;
             }
+        }
+        NotifyIcon tray;
+        bool parked,exitNow,resumeSchool;
+        string Preference { get{return Path.Combine(test?root:Path.GetDirectoryName(StoragePaths.Config(null)),"close-mode.txt");} }
+        string CloseMode(){
+            try{var s=File.ReadAllText(Preference);if(s=="tray"||s=="exit")return s;}catch(IOException){}catch(UnauthorizedAccessException){}
+            return "";
+        }
+        void ShowMode(){Send("{\"type\":\"quill-close-mode\",\"mode\":\""+CloseMode()+"\"}");}
+        bool ChooseMode(){
+            var reply=MessageBox.Show(this,"点击主窗口 × 时，是否收起到系统托盘？\n\n是　保留当前教务窗口和授权，双击桌面图标恢复。学校仍可能要求重新登录。\n否　完全退出并结束授权，共用电脑建议选此项。\n取消　返回 Quill。\n\n以后可以在「使用指南」更改。","Quill · 关闭方式",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
+            if(reply==DialogResult.Cancel)return false;
+            try{File.WriteAllText(Preference,reply==DialogResult.Yes?"tray":"exit");ShowMode();return true;}
+            catch{MessageBox.Show(this,"无法保存偏好，请检查目录权限。将完全退出。",Ui.Name);exitNow=true;return true;}
+        }
+        void RestoreDesk(){
+            if(IsDisposed)return;
+            bool restore=parked&&resumeSchool;
+            parked=false;resumeSchool=false;
+            if(tray!=null)tray.Visible=false;
+            if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+            Show();BringToFront();Activate();
+            if(restore&&school!=null&&!school.IsDisposed)school.ResumePage();
+        }
+        void ParkDesk(){
+            if(tray==null){
+                var menu=new ContextMenuStrip();
+                menu.Items.Add("打开 Quill",null,(s,e)=>RestoreDesk());
+                menu.Items.Add("完全退出",null,(s,e)=>{exitNow=true;Close();});
+                tray=new NotifyIcon{Icon=Icon??SystemIcons.Application,Text="Quill · 双击恢复，右键退出",ContextMenuStrip=menu};
+                tray.DoubleClick+=(s,e)=>RestoreDesk();
+            }
+            tray.Visible=true;
+            resumeSchool=school!=null&&!school.IsDisposed&&school.Visible;
+            parked=true;
+            if(resumeSchool)school.Hide();
+            Hide();
+        }
+        void ClosingDesk(object sender,FormClosingEventArgs e){
+            if(test||stopped||!ready||exitNow||parked||e.CloseReason!=CloseReason.UserClosing)return;
+            if(requesting){e.Cancel=true;return;}
+            if(CloseMode()==""&&!ChooseMode()){e.Cancel=true;return;}
+            if(exitNow||CloseMode()!="tray")return;
+            try{ParkDesk();e.Cancel=true;}
+            catch{RestoreDesk();e.Cancel=true;MessageBox.Show(this,"无法使用托盘。请在使用指南选择完全退出。",Ui.Name);}
         }
         static FileStream OpenStorageLock(){
             string dir=Path.GetDirectoryName(StoragePaths.Config(null));
@@ -59,8 +116,13 @@ namespace Quill {
             loading.TextAlign=ContentAlignment.MiddleCenter;loading.Dock=DockStyle.Fill;Controls.Add(loading);
             timeout=new Timer { Interval=test?35000:25000 };
             timeout.Tick+=delegate { Problem("本地页面启动时间较长。"); };
-            Shown+=async delegate { await Start(); };
-            FormClosed+=delegate {timeout.Dispose();if(school!=null&&!school.IsDisposed)school.Close();};
+            if(!test)Shown+=async delegate { await Start(); };
+            FormClosing+=ClosingDesk;
+            FormClosed+=delegate {
+                timeout.Dispose();
+                if(tray!=null){tray.Visible=false;tray.ContextMenuStrip.Dispose();tray.Dispose();}
+                if(school!=null&&!school.IsDisposed)school.End();
+            };
         }
         void Problem(string reason){
             if(stopped||IsDisposed)return;
@@ -111,7 +173,7 @@ namespace Quill {
                         if(!test){
                             timeout.Stop();web.Focus();Result=0;
                             if(updates==null)updates=new Updates(this,Send);
-                            updates.Status("ready");
+                            updates.Status("ready");ShowMode();
                             Send(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{type="quill-locations",program=Ui.Base,data=root}));
                             return;
                         }
@@ -127,6 +189,12 @@ namespace Quill {
                         })()");
                         if(result!="true"){Problem("自检失败");return;}
                         stage=4;
+                        Opacity=0;ShowInTaskbar=false;Show();
+                        ParkDesk();
+                        if(!parked||Visible||!tray.Visible)throw new IOException("tray park");
+                        RestoreDesk();
+                        if(parked||!Visible||tray.Visible)throw new IOException("tray restore");
+                        Hide();tray.ContextMenuStrip.Dispose();tray.Dispose();tray=null;
                         await core.ExecuteScriptAsync("localStorage.setItem('quill.migration.test','fixture14')");
                         var browser=System.Diagnostics.Process.GetProcessById((int)core.BrowserProcessId);
                         web.Dispose();
@@ -184,6 +252,7 @@ namespace Quill {
             if(test||e.Source!=Home||web.CoreWebView2.Source!=Home)return;
             string msg;
             try{msg=e.TryGetWebMessageAsString();}catch{return;}
+            if(msg=="quill-close-mode"){if(!parked)BeginInvoke((Action)delegate{if(!IsDisposed)ChooseMode();});return;}
             if(msg=="quill-check"){if(updates!=null)updates.Check();return;}
             if(msg=="quill-download"){if(updates!=null)updates.Download();return;}
             if(msg=="revoke-school"){
@@ -192,7 +261,7 @@ namespace Quill {
             }
             if(msg=="resume-school"){
                 BeginInvoke((Action)delegate{
-                    if(school!=null&&!school.IsDisposed){school.Show();school.Activate();}
+                    if(!parked&&school!=null&&!school.IsDisposed)school.ResumePage();
                     Session();
                 });return;
             }
@@ -202,6 +271,10 @@ namespace Quill {
             if(!SchoolAccess.ValidStart(entry)){
                 Send("{\"type\":\"message\",\"text\":\"请使用学校正式 HTTPS 教务入口，或手动导入表格。\"}");
                 return;
+            }
+            if(parked)return;
+            if(school!=null&&!school.IsDisposed&&school.Entry==entry){
+                school.ResumePage();Session();return;
             }
             requesting=true;
             BeginInvoke((Action)delegate{
@@ -225,7 +298,9 @@ namespace Quill {
                         permission.Revoke();
                         if(school==window){school=null;Session();}
                     };
-                    window.Show(this);Session();
+                    // 主窗口的关闭动作可能被用户改为收起，避免 WinForms 预先关闭子窗口。
+                    window.VisibleChanged+=delegate{if(!window.Visible&&!parked&&!IsDisposed&&Visible)Activate();};
+                    window.Show();Session();
                 }catch{
                     if(school!=null&&!school.IsDisposed)school.End();
                     Send("{\"type\":\"message\",\"text\":\"未能打开教务窗口，请改为手动导入。\"}");

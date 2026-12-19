@@ -221,12 +221,17 @@
       (!busy && updateInfo.status !== 'saved' ? b('quill-download','下载更新','download','link') : '') +
       b('quill-hide','稍后','','link') + '</div>';
   }
+  let closeMode = '';
   function updateControls() {
     if (!updateReady) return '';
     const status = { ready:'', checking:'正在检查…', current:'已是最新正式版', error:'暂时无法检查，请稍后重试',
       available:'发现新版 ' + updateInfo.version, downloading:'正在下载…', saved:'文件已校验并保存',
       failed:'下载或校验失败，请检查网络或保存目录' }[updateInfo.status];
-    return '<section class="card pad gap"><h2>软件更新</h2><p class="text">' +
+    const mode = closeMode === 'tray' ? '收起到托盘' : closeMode === 'exit' ? '完全退出' : '首次关闭时询问';
+    return '<section class="card pad gap"><h2>关闭方式</h2><p class="text">主窗口 × · ' + mode +
+      '。收起后双击桌面图标恢复。保留教务窗口也会保留授权，共用电脑请完全退出。</p>' +
+      b('quill-close-mode','更改关闭方式','','tint') +
+      '</section><section class="card pad gap"><h2>软件更新</h2><p class="text">' +
       (updateAuto ? '每天自动检查一次' : '已关闭自动检查') +
       ' · 只查询 GitHub 公开版本，不上传课程。下载前由你确认。</p><div class="row wrap compact">' +
       b('quill-check','检查更新','','tint') + b('quill-toggle',updateAuto?'关闭自动检查':'启用自动检查','','ghost') +
@@ -239,6 +244,11 @@
   }
   if (native) native.addEventListener('message', evt => {
     const info = evt.data;
+    if (info?.type === 'quill-close-mode') {
+      closeMode = info.mode;
+      paintUpdate();
+      return;
+    }
     if (info?.type === 'quill-locations') {
       locations = info;
       const panel = $('#local-paths');
@@ -1115,7 +1125,7 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.4.0 · 独立开发的个人规划工具',
+        'Quill · 1.4.1 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
       '<div id="version-controls">' + updateControls() + '</div>' +
@@ -2125,6 +2135,9 @@
     try {
       if (portalUI.action(d.act, d, el)) return;
       switch (d.act) {
+        case 'quill-close-mode':
+          if (updateReady) native.postMessage('quill-close-mode');
+          return;
         case 'quill-toggle':
           if (!updateReady) return;
           updateAuto = !updateAuto; saveUpdate(); paintUpdate(); checkWhenDue(); return;

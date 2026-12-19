@@ -17,10 +17,15 @@ namespace Quill {
         readonly Action manual;
         readonly SchoolAccess access;
         readonly string start;
-        bool ready,reading,asking;
+        bool ready,reading,asking,initialized;
         readonly HashSet<string> visited=new HashSet<string>(StringComparer.Ordinal);
         internal string Origin {get{return access.ReadOrigin;}}
         internal string Entry {get{return start;}}
+        internal void ResumePage(){
+            if(IsDisposed||access.Closed)return;
+            if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+            Show();BringToFront();Activate();
+        }
         internal void End(){access.Revoke();Close();}
 
         public School(string root,string entry,SchoolAccess permission,Action<string> callback,Action status,Action useManual) {
@@ -32,17 +37,18 @@ namespace Quill {
             MinimumSize=new Size(780,500);
             Size bounds=Screen.PrimaryScreen.WorkingArea.Size;
             ClientSize=new Size(Math.Max(760,Math.Min(1380,bounds.Width-90)),Math.Max(460,Math.Min(850,bounds.Height-90)));
-            var top=new TableLayoutPanel {Dock=DockStyle.Top,Height=64,ColumnCount=5,RowCount=1,Padding=new Padding(10,9,10,9),BackColor=Ui.Soft};
+            var top=new TableLayoutPanel {Dock=DockStyle.Top,Height=64,ColumnCount=6,RowCount=1,Padding=new Padding(10,9,10,9),BackColor=Ui.Soft};
             var back=Ui.Button("返回",false);
             var home=Ui.Button("教务首页",false);home.Enabled=back.Enabled=false;
+            var hide=Ui.Button("收起教务",false);
             var revoke=Ui.Button("撤销并关闭",false);
             read=Ui.Button("读取本页",true);read.Enabled=false;
             location=Ui.Label("正在打开已授权网站…",9.5f,true,Ui.Ink);location.Dock=DockStyle.Fill;location.AutoEllipsis=true;
             var siteTip=new ToolTip();
-            int[] widths={78,105,0,125,136};
-            for(int i=0;i<5;i++)top.ColumnStyles.Add(i==2?new ColumnStyle(SizeType.Percent,100):new ColumnStyle(SizeType.Absolute,widths[i]));
-            foreach(var b in new[]{back,home,revoke,read})b.Dock=DockStyle.Fill;
-            top.Controls.Add(back,0,0);top.Controls.Add(home,1,0);top.Controls.Add(location,2,0);top.Controls.Add(revoke,3,0);top.Controls.Add(read,4,0);
+            int[] widths={74,102,0,107,122,120};
+            for(int i=0;i<6;i++)top.ColumnStyles.Add(i==2?new ColumnStyle(SizeType.Percent,100):new ColumnStyle(SizeType.Absolute,widths[i]));
+            foreach(var b in new[]{back,home,hide,revoke,read})b.Dock=DockStyle.Fill;
+            top.Controls.Add(back,0,0);top.Controls.Add(home,1,0);top.Controls.Add(location,2,0);top.Controls.Add(hide,3,0);top.Controls.Add(revoke,4,0);top.Controls.Add(read,5,0);
             tip=Ui.Label("请自行登录后找到课程或规则表。每次只读取你点击时的当前页。",9,false,Ui.Gray);
             tip.Height=46;tip.Padding=new Padding(12,0,10,0);tip.Dock=DockStyle.Bottom;
             browser=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=Color.White};
@@ -50,11 +56,14 @@ namespace Quill {
             Controls.Add(browser);Controls.Add(tip);Controls.Add(top);
             back.Click+=delegate{if(browser.CanGoBack)browser.GoBack();};
             home.Click+=delegate{if(browser.CoreWebView2!=null)browser.CoreWebView2.Navigate(start);};
+            hide.Click+=delegate{if(!reading&&!asking)Hide();};
             revoke.Click+=delegate{End();};
             read.Click+=async delegate {await Collect();};
             FormClosing+=delegate{access.Revoke();};
             FormClosed+=delegate{siteTip.Dispose();};
             Shown+=async delegate{
+                if(initialized)return;
+                initialized=true;
                 try{
                     await browser.EnsureCoreWebView2Async(null);
                     if(IsDisposed||access.Closed)return;

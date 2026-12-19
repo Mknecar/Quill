@@ -48,6 +48,14 @@ namespace Quill {
             await Task.Yield();
             var action=form.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<Button>().Single(b=>b.Text=="读取本页");
             Check(action.Enabled,"授权页面加载后读取按钮可用");
+            form.Opacity=0;form.ShowInTaskbar=false;form.Show();
+            var hide=form.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<Button>().Single(b=>b.Text=="收起教务");
+            await core.ExecuteScriptAsync("window.quillSessionTest=42");
+            hide.PerformClick();
+            Check(!form.Visible&&!gate.Closed,"收起教务保留本次授权");
+            form.ResumePage();
+            await Task.Delay(200);
+            Check(form.Visible&&await core.ExecuteScriptAsync("window.quillSessionTest")=="42","恢复原页面不重建教务会话");
             int revision=gate.Revision;
             string result=await core.ExecuteScriptAsync(gate.Reader(Ui.Resource("reader.js"),core.Source));
             Check(result.Contains("MOCK11")&&!result.Contains("NO-ID")&&gate.Current(First,core.Source,revision),"实际 WebView2 读取脚本只返回课程列");

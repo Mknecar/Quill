@@ -12,7 +12,13 @@
 
 你也可以拿它把课排一遍，看看还差多少学分、哪两门撞了、哪些平台根本不用投分。至于我那八门课的经历，大家看个乐子就行，别亲自复刻了。
 
-## 1.4.0 更新
+## 1.4.1 更新
+
+暂时离开时，在教务窗口点「收起教务」，回来点「返回教务」就能继续。主窗口点 × 可选择收起到系统托盘，双击桌面图标恢复原窗口。学校会话到期仍需重新登录。
+
+共用电脑请点「撤销并关闭」，并右键托盘图标选择「完全退出」。关闭偏好可在「使用指南」修改。离线单页不使用系统托盘。
+
+### 1.4.0 存储位置
 
 安装程序里可以分别选「安装位置」和「数据位置」。两行都能浏览文件夹，也能直接填路径。只想换一个就保留另一行。升级时自动带出原位置，修改后复制旧规划并保留原文件。请先导出备份并退出所有 Quill 窗口。
 
@@ -30,9 +36,9 @@
 
 ## 先下哪个？
 
-用 Windows 电脑的同学，直接下 **[Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.4.0/Quill-1.4.0-Setup-x64.exe)**，双击「安装并打开」。安装包未签名。如果 Windows 拦截，保留系统保护，改用下面的免安装单页。想先试试就点「体验示例」，随便折腾，退出就清空。
+用 Windows 电脑的同学，直接下 **[Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.4.1/Quill-1.4.1-Setup-x64.exe)**，双击「安装并打开」。安装包未签名。如果 Windows 拦截，保留系统保护，改用下面的免安装单页。想先试试就点「体验示例」，随便折腾，退出就清空。
 
-[全部下载和校验值](https://github.com/Mknecar/Quill/releases/latest) · [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.4.0/Quill-1.4.0-Offline.html) · [使用说明](docs/quickstart.md)
+[全部下载和校验值](https://github.com/Mknecar/Quill/releases/latest) · [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.4.1/Quill-1.4.1-Offline.html) · [使用说明](docs/quickstart.md)
 
 ![用虚构学校演示，两个平台共用分数，另两个分别抽签和填志愿](docs/school.png)
 
@@ -55,9 +61,9 @@
 
 | 文件 | 怎么用 |
 | --- | --- |
-| `Quill-1.4.0-Setup-x64.exe` | Windows 10/11 x64。更新前建议备份，退出旧版后运行安装包。 |
-| `Quill-1.4.0-Portable-x64.zip` | 完整解压，双击 `Quill.exe`。和安装版共用当前 Windows 用户的规划。 |
-| `Quill-1.4.0-Offline.html` | 保存到固定位置，用新版 Edge 或 Chrome 打开。只支持手动导入，独立保存资料。 |
+| `Quill-1.4.1-Setup-x64.exe` | Windows 10/11 x64。更新前建议备份，退出旧版后运行安装包。 |
+| `Quill-1.4.1-Portable-x64.zip` | 完整解压，双击 `Quill.exe`。和安装版共用当前 Windows 用户的规划。 |
+| `Quill-1.4.1-Offline.html` | 保存到固定位置，用新版 Edge 或 Chrome 打开。只支持手动导入，独立保存资料。 |
 
 桌面版使用 .NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。无需开发工具或 API 密钥。安装包未做发布者代码签名，请核实下载来源和校验值。
 
