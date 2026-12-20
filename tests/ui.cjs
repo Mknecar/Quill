@@ -142,6 +142,8 @@ function workbook() {
     await act('replay-course');
     await includes('dialog', '平均相差');
     await includes('dialog', '早年同学期');
+    await includes('dialog', '误差在 10% 以内');
+    await includes('dialog', '估成零才达标');
     await act('close');
     await act('review-plan');
     await includes('dialog', '现有分数能留多少余量');

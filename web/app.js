@@ -798,10 +798,15 @@
     M.assert(r, '该课已不在投分列表，请重新检查');
     const out = F.replay(r, r.evidence);
     const intro = out.chronological ? '用早年同学期记录预测 ' + out.last + ' 学年同期。' :
-      '在同一份历史里，每次遮住一个班的结果，用其余班预测它。';
+      '同一期数据按班留出，同班重复记录一起遮住。';
     const content = out.reason ? msg(out.reason) :
       msg(intro + '每次都不看被测班的最低分和中选人数。') +
       line('平均相差 ' + out.mae.toFixed(2) + ' 分', out.n + ' 班里，' + out.within + ' 班的误差在 1 分内。') +
+      line('误差在 10% 以内 ' + out.within10 + ' / ' + out.n + ' 班',
+        (out.positive ? '其中非零门槛 ' + out.positiveHits + ' / ' + out.positive + ' 班。' :
+          '这些班次的实际门槛都是零。') + '实际门槛为零时要估成零才达标。') +
+      (out.predictedZero ? line('估成零分的 ' + out.predictedZero + ' 班',
+        '其中 ' + out.falseZero + ' 班实际要分。预测为零也可能落选。') : '') +
       line('低估 ' + out.under + ' 班', '最大低估 ' + out.maxUnder + ' 分。') +
       msg('试算只评估历史中心预测，未纳入新学期容量、其他人的出价或本轮总预算。结果不能当作录取率。');
     dialog('历史预测误差', content, b('close', '返回', '', 'primary'), false, c.name);
@@ -880,7 +885,9 @@
                     ? '缺历史数据'
                     : f.kind + ' · 预测 ' + f.central + ' 分' +
                       (r.forecastMin !== f.central ? ' · 分配参考 ' + r.forecastMin + ' 分' : '') +
-                      (E.validPoint(r.enteredMin) ? '' : ' · 情景 ' + f.low + '–' + f.high);
+                      (E.validPoint(r.enteredMin) ? '' : ' · 情景 ' + f.low + '–' + f.high) +
+                      (f.method === 'wide' ? ' · 同师两条记录差异大，按中点估计' :
+                       f.method === 'zero' ? ' · 同师历史均为零，仍可能同分' : '');
                 const diff =
                   r.margin == null
                     ? '仅预留'
@@ -1212,7 +1219,7 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.5.0 · 独立开发的个人规划工具',
+        'Quill · 1.5.4 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
       '<div id="version-controls">' + updateControls() + '</div>' +

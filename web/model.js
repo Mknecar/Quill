@@ -247,13 +247,15 @@ const Model = (() => {
         bid = R.isBid(policy);
       const history = bid ? map.get(r.code) || [] : [];
       const verified = history.filter(h => {
-        const date = h.year?.match(/^(\d{4})-(\d{4})-([12])$/);
+        const date = F.academicTerm(h.year);
         if (!date) return true;
+        if (date.invalid) return false;
         const season = (r.t ?? db.profile.term) % 2 ? 1 : 2;
         const academicYear = db.profile.year + Math.floor(((r.t ?? db.profile.term) - 1) / 2);
-        return +date[2] === +date[1] + 1 && +date[3] === season && +date[1] < academicYear;
+        return (!date.term || date.term === season) && date.year < academicYear;
       });
-      const list = verified.filter(h => h.min <= policy.budget);
+      const batch = F.historyBatch(verified);
+      const list = batch.rows.filter(h => E.validPoint(h.min) && h.min <= policy.budget);
       const outside = bid && E.present(r.enteredMin) && r.enteredMin > policy.budget;
       const x = { ...r, policy, enteredMin: bid && !outside ? r.enteredMin : null };
       const f = F.predict(x, outside ? [] : list);
@@ -262,7 +264,7 @@ const Model = (() => {
           r.teacher &&
           r.section &&
           E.teacherKey(h.teacher) === E.teacherKey(r.teacher) &&
-          h.section === r.section
+          F.classKey(h.section) === F.classKey(r.section)
       ).sort((a, b) => b.min - a.min)[0];
       return {
         ...x,
@@ -275,7 +277,10 @@ const Model = (() => {
         referenceWarning: outside
           ? '手录参考超过当前总分，已停用'
           : [verified.length !== history.length ? '已排除非往年同期记录' : '',
-              list.length !== verified.length ? '已忽略超过当前总分的历史' : ''].filter(Boolean).join(' · '),
+              batch.duplicates ? '同班重复记录已合并' : '',
+              batch.conflicts ? '有冲突的同班记录已停用' : '',
+              batch.undated ? '部分历史学期待核' : '',
+              list.length !== batch.rows.length ? '已忽略超过当前总分的历史' : ''].filter(Boolean).join(' · '),
         pool: policy?.name || r.pool,
       };
     };

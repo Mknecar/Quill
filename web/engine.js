@@ -2,7 +2,7 @@
 const Engine = (() => {
   'use strict';
   const present = (x) => x !== null && x !== undefined && String(x).trim() !== '';
-  const validPoint = (x) => present(x) && /^\d{1,7}$/.test(String(x)) && +x <= 1000000;
+  const validPoint = (x) => typeof x === 'number' ? Number.isInteger(x) && x >= 0 && x <= 1000000 : typeof x === 'string' && /^\d{1,7}$/.test(x) && +x <= 1000000;
   const sum = (a, f = (x) => x) => a.reduce((s, x) => s + Number(f(x) || 0), 0);
   const round = (x) => Math.round(x * 100) / 100;
   const clamp = (a, b, n) => Math.min(b, Math.max(a, n));
@@ -303,6 +303,51 @@ const Engine = (() => {
       (c.pref === 'keep' ? 2.2 : c.pref === 'red' ? 1.33 : c.pref === 'black' ? 0.72 : 1)
     );
   }
+  // 只有数值分档参与缓存。不会留存姓名、课程、选项或历史表。
+  const bandCache = new Map();
+  const shifts = [-2, 0, 1, 3, 6, 12];
+  const mixFor = {
+    strict: [0.05, 0.17, 0.23, 0.25, 0.2, 0.1],
+    edge: [0.15, 0.54, 0.19, 0.08, 0.03, 0.01],
+    balanced: [0.1, 0.34, 0.24, 0.18, 0.1, 0.04],
+  };
+  function thresholdModel(m, cap, mode) {
+    const style = mode === 'strict' ? 1 : mode === 'edge' ? 2 : 0;
+    const key = (+m * 1000001 + cap) * 3 + style;
+    const entry = bandCache.get(key);
+    if (entry) return entry;
+    const scale = Math.max(1, Math.sqrt(m+1)/3);
+    const mix = mixFor[style === 1 ? 'strict' : style === 2 ? 'edge' : 'balanced'];
+    const cuts = shifts.map(d => clamp(0,cap,m+Math.round(d*scale)));
+    const target = Math.min(cap,m+Math.round(6*scale)+1);
+    const denom = Math.max(1,m+6*scale+1);
+    const factor = style === 1 ? 1.15 : 0.48, bonus = 0.024*(1+Math.sqrt(m)*0.48);
+    const fn = x => {
+      let v = 0;
+      for (let i=0; i<6 && x>cuts[i]; i++) v+=mix[i];
+      const tail = Math.max(0,target-x)/denom;
+      return 4*v-factor*tail+bonus*Math.log1p(x);
+    };
+    if (bandCache.size >= 2048) bandCache.clear();
+    bandCache.set(key,fn);
+    return fn;
+  }
+  const softFloor = [13,18,23].map(u=>Float64Array.from({length:257},(_,x)=>
+    3.9*(1-Math.exp(-Math.min(x,u)/6))+0.025*Math.log1p(x)));
+  function unknownValue(x,mode) {
+    const index = mode === 'edge' ? 0 : mode === 'strict' ? 2 : 1;
+    if (x>=0 && x<=256 && Number.isInteger(x)) return softFloor[index][x];
+    const u=(index*5)+13;
+    return 3.9*(1-Math.exp(-Math.min(x,u)/6))+0.025*Math.log1p(x);
+  }
+  function scoreRow(r,mode) {
+    if (typeof r.utilityAt === 'function') return x=>r.utilityAt(x);
+    if (r.utilities || r.prior?.length) return x=>value(r,x,mode);
+    const p=priority(r);
+    if (!validPoint(r.min)) return x=>p*unknownValue(x,mode);
+    const fn=thresholdModel(+r.min,+(r.policy?.budget ?? 100),mode);
+    return x=>p*fn(x);
+  }
   function value(c, x, mode = 'balanced') {
     if (typeof c.utilityAt === 'function') return c.utilityAt(x);
     if (Number.isFinite(c.utilities?.[x])) return c.utilities[x];
@@ -326,30 +371,9 @@ const Engine = (() => {
         }
       }
       // 未知课不应无限吃掉余分，在 20~30 分以后与已知课使用同量级的边际效用。
-      let u = mode === 'strict' ? 23 : mode === 'edge' ? 13 : 18;
-      return p * (3.9 * (1 - Math.exp(-Math.min(x, u) / 6)) + 0.025 * Math.log1p(x));
+      return p * unknownValue(x,mode);
     }
-    const mix =
-      mode === 'strict'
-        ? [0.05, 0.17, 0.23, 0.25, 0.2, 0.1]
-        : mode === 'edge'
-          ? [0.15, 0.54, 0.19, 0.08, 0.03, 0.01]
-          : [0.1, 0.34, 0.24, 0.18, 0.1, 0.04];
-    const shifts = [-2, 0, 1, 3, 6, 12];
-    const scale = Math.max(1, Math.sqrt(+m + 1) / 3);
-    let v = 0;
-    for (let i = 0; i < mix.length; i++) {
-      const line = clamp(0, c.policy?.budget ?? 100, +m + Math.round(shifts[i] * scale)),
-        delta = x - line;
-      v += mix[i] * (delta > 0 ? 1 : 0);
-    }
-    const tail =
-      Math.max(0, Math.min(c.policy?.budget ?? 100, +m + Math.round(6 * scale) + 1) - x) /
-      Math.max(1, +m + 6 * scale + 1);
-    return (
-      p *
-      (4 * v - (mode === 'strict' ? 1.15 : 0.48) * tail + 0.024 * (1 + Math.sqrt(+m) * 0.48) * Math.log1p(x))
-    );
+    return p * thresholdModel(+m,+(c.policy?.budget ?? 100),mode)(x);
   }
   // 每一步和最终不同花费之间使用同一目标。平局才优先使用较多预算。
   function better(h, i, j, rare, k, v, other) {
@@ -404,6 +428,69 @@ const Engine = (() => {
       };
     });
   }
+  // 等步长的预算可以按份比较。优先级合并为一个精确整数，浮点收益仅在优先级相同后比较。
+  // 最多 100 行，四个类别分别按可变课程数加一进位。必修和普通最后窗口互斥。
+  // 最大值小于 (101 * 51 * 51 * 101) ** 2，低于 Number.MAX_SAFE_INTEGER。
+  function uniformAllocation(rows, ranges, size, unit, full, mode) {
+    const counts = { free: 1, must: 1, urgent: 1 };
+    let remaining = 0;
+    ranges.forEach(({ low, high }, i) => {
+      if (low === high) return;
+      remaining += (high-low)/unit;
+      counts.free++;
+      if (rows[i].must) counts.must++;
+      else if (rows[i].urgentBid) counts.urgent++;
+    });
+    const stride = size + 1, { free, must, urgent } = counts;
+    const rWeight = free * free, mWeight = rWeight * urgent * urgent, pWeight = mWeight * must * must;
+    let rank = new Float64Array(stride), next = new Float64Array(stride);
+    let val = new Float64Array(stride), gain = new Float64Array(stride);
+    const trail = new Uint32Array(stride * rows.length);
+    let from = 0, to = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const { low, high } = ranges[i];
+      if (high === low) continue;
+      const r = rows[i], width = (high-low)/unit, base = i*stride;
+      const cut = validPoint(r.min) ? +r.min : Infinity;
+      const evaluate=scoreRow(r,mode);
+      const p = r.protected ? pWeight : 0, m = r.must ? mWeight : 0;
+      const h = r.urgentBid && !r.must ? rWeight : 0;
+      const tie = 1+p+m+h, won = tie + free + p*free + m*must + h*urgent;
+      remaining -= width;
+      // 未要求花完时保留所有可达总额，收益曲线也允许不单调。
+      const start = full ? Math.max(0, size-remaining) : 0, end = Math.min(size, to+width);
+      next.fill(-1, start, end+1);
+      for (let d = Math.max(0,start-to); d <= Math.min(width,end-from); d++) {
+        const x = low + unit*d, score = evaluate(x);
+        const code = x > cut ? won : x === cut ? tie : 0;
+        const limit = Math.min(to,end-d);
+        for (let k = Math.max(from,start-d); k <= limit; k++) {
+          const at = k+d, candidate = rank[k]+code;
+          if (candidate < next[at]) continue;
+          const reward = val[k] + score;
+          if (candidate === next[at] && reward <= gain[at]+1e-10) continue;
+          next[at] = candidate;
+          gain[at] = reward;
+          trail[base+at] = d;
+        }
+      }
+      [next,rank] = [rank,next];
+      [gain,val] = [val,gain];
+      from = start;
+      to = end;
+    }
+    let target = size;
+    if (!full) for (let n = size-1; n >= 0; n--)
+      if (rank[n] > rank[target] || (rank[n] === rank[target] && val[n] > val[target]+1e-10))
+        target = n;
+    const points = new Array(rows.length);
+    for (let i = rows.length-1; i >= 0; i--) {
+      const added = trail[i*stride+target];
+      points[i] = ranges[i].low + added*unit;
+      target -= added;
+    }
+    return points;
+  }
   // 以实际步长为单位，先扣除每门下限和锁分，再比较可行的余量组合。
   function allocate(rows, budget = 100, mode = 'balanced') {
     if (!Number.isInteger(budget) || budget < 0 || budget > 1000000)
@@ -453,6 +540,9 @@ const Engine = (() => {
       score = 0;
     if (!size || maxTotal <= budget) {
       points = ranges.map((x) => (maxTotal <= budget ? x.high : x.low));
+    } else if (rows.length <= 100 && work <= 4500000 && rows.length * (size + 1) <= 250000 &&
+        ranges.every(r => r.high === r.low || r.step === unit)) {
+      points = uniformAllocation(rows, ranges, size, unit, full, mode);
     } else if (work <= 4500000 && rows.length * (size + 1) <= 250000) {
       let dp = [{ h: 0, i: 0, j: 0, rare: 0, k: 0, v: 0, prev: null, x: 0 }];
       for (const [idx, r] of rows.entries()) {
@@ -589,7 +679,7 @@ const Engine = (() => {
       strict: beats.filter((x) => x.must).length,
       ties: ties.filter((x) => x.must).length,
       allStrict: beats.length,
-      allCovered: ties.length,
+      allCovered: beats.length + ties.length,
       required,
       ref: sum(rows, (r) => (validPoint(r.min) ? +r.min + 1 : 1)),
     };

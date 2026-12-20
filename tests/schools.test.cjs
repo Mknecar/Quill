@@ -488,3 +488,106 @@ test('教师列留空不能继续继承旧教师必保、手录和锁分，缺�
   const cleared = T.parse(raw, x, 'classes').next.courses[0].sections[0];
   a.deepEqual([cleared.teacher, cleared.lock, cleared.pref, cleared.min], ['', null, 'normal', null]);
 });
+
+test('相同课程的同期判断支持斜线、全角、学年字样和中文学期，不采纳将来或错误年份', () => {
+  const db = school([platform('A')], [course(1, 'A')]);
+  db.profile.year = 2030;
+  const sample = (year, min, i) => ({ code: 'LAB1', teacher: '甲', section: 'C' + i, year, min });
+  db.history = ['2030-2031-2','２０３０／２０３１／２','2030至2031学年第二学期','2030—2031学年春季',
+    '2031/2032/2','2030/2031/1','2031-2032-2','2030/2032/2','2038/2039/2'].map((y,i) => sample(y, i<4?6:90, i));
+  const r=M.priced(db)({ t:4, code:'LAB1', pool:'A', teacher:'甲' });
+  a.equal(r.forecast.n,4);
+  a.equal(r.forecast.central,6);
+  a.match(r.referenceWarning,/非往年同期/);
+});
+test('遮挡同年同课同班所有记录，零线严格计数，多年只在最后一个学年计分', () => {
+  const row={code:'L',policy:{budget:100}};
+  const h=(section,teacher,min,year='2032/2033/2')=>({ section,teacher,min,year,code:'L' });
+  const old=[h('A','甲',0,'2031-2032-2'),h('B','乙',0,'２０３１／２０３２／２')];
+  const out=F.replay(row,old.concat(h('A','甲',0),h('B','乙',10)));
+  a.equal(out.chronological,true);a.equal(out.n,2);
+  a.equal(out.within10,1);a.equal(out.positive,1);a.equal(out.positiveHits,0);
+  const duplicates=[h('A','甲',0),h('A','乙',0),h('B','丙',50)];
+  a.equal(F.replay(row,duplicates).mae,50);
+  a.match(F.replay(row,duplicates.slice(0,2)).reason,/独立|不足/);
+  a.match(F.replay(row,[h('A','甲',0,'2031-2033-1'),h('B','乙',0,'2031-2033-1')]).reason,/学年/);
+});
+test('同师两次记分相差半个预算时保留端点，手录优先，零门槛、未观测和超额分开', () => {
+  const r={code:'SHOW',teacher:'甲',policy:{budget:200,step:5,margin:5}};
+  const all=[0,180,0,0,0,0,0].map((min,i)=>({code:r.code,teacher:i<2?'甲':'乙',section:'A'+i,min}));
+  const f=F.predict(r,all);
+  a.equal(f.central,90);a.ok(f.low<=0&&f.high>=180);a.equal(f.method,'wide');
+  a.equal(F.predict({...r,teacher:'乙'},all).central,0);
+  a.equal(F.predict({...r,enteredMin:0},all).central,0);
+  a.equal(F.predict(r,[{code:r.code,min:250}]).unpriced,true);
+  a.equal(F.predict(r,all.slice().reverse()).central,90);
+});
+test('低于线、压线与严格超过分别计数，倒置收益也允许不花完，混合步长与锁分遵守约束',()=>{
+  const r={min:2,policy:{floor:0,cap:10,step:2},utilityAt:x=>-x};
+  const a1=E.allocate([{...r,lock:2},{...r,lock:4},{...r,lock:0}],12);
+  a.equal(a1.allCovered,2);a.equal(a1.allStrict,1);
+  const a2=E.allocate([{...r,min:null},{...r,min:null}],8);
+  a.equal(a2.used,0);
+  const a3=E.allocate([{...r,policy:{...r.policy,full:true}},{...r,policy:{floor:0,step:3,cap:9}}],11);
+  a.equal(a3.used,11);a.equal(a3.items[0].points%2,0);a.equal(a3.items[1].points%3,0);
+});
+
+test('重新锁分、切换策略与偏好后，与从空白状态重算相同，区别必保与普通预留',()=>{
+  const raw={t:3,terms:[3],must:true,code:'SAMPLE',teacher:'甲',policy:{budget:100,cap:100,step:1,floor:1,margin:1}};
+  const history=[0,0,0,0,7].map((min,i)=>({code:raw.code,teacher:i?'乙':'甲',min}));
+  const r={...raw,forecast:F.predict(raw,history)}, empty={...raw,code:'EMPTY',forecast:F.predict({code:'EMPTY'})};
+  const s=F.solve([r,empty])[0];
+  const next=F.solve(s.items,'strict')[0], fresh=F.solve([r,empty],'strict')[0];
+  a.deepEqual(next.items.map(x=>x.points),fresh.items.map(x=>x.points));
+  a.equal(next.score,fresh.score);
+  a.deepEqual(F.solve([r,{...empty,pref:'red'}])[0].items.map(x=>x.points),[2,98]);
+  const locked=F.solve([{...s.items[0],lock:9},s.items[1]])[0];
+  a.equal(locked.used,100);a.equal(locked.items[0].points,9);
+});
+test('同一输入的升序合并与独立计数一致，检查容量修正后的相邻分档',()=>{
+  for(const budget of [10,100,200,2500])for(const capacity of [2,30,100]){
+    const r={code:'H',teacher:'甲',capacity,policy:{budget,margin:1}};
+    const history=[0,0,1,1,2,budget-1,budget,budget].map((min,i)=>({code:r.code,min,teacher:i%2?'乙':'甲',section:'S'+i,count:80}));
+    const f=F.predict(r,history);
+    a.ok(Math.abs(E.sum(f.mass)-1)<1e-10);a.equal(f.mass.length,f.scenarios.length);
+    a.ok(f.scenarios.every((x,j,s)=>x<=budget&&(!j||x>s[j-1])));
+    a.deepEqual(f,F.predict(r,history.slice().reverse()));
+    if(capacity===100) for(const [i,cut] of f.scenarios.entries()){
+      const all=history.filter(h=>h.min===cut),same=all.filter(h=>h.teacher===r.teacher);
+      a.ok(Math.abs((all.length/history.length+same.length)/5-f.mass[i])<1e-12);
+    }
+  }
+});
+
+test('同期班号和学期异写只记一次，冲突先停用，原表保持原值', () => {
+  const db = school([platform('A')], [course(1,'A')]);
+  db.profile.year=2030;
+  const one={code:'LAB1',year:'2030-2031-2',section:'LAB1.01',teacher:'甲',min:7,count:21};
+  const alias={...one,year:'２０３０／２０３１／２',section:'ＬＡＢ１．０１'};
+  const two={...one,section:'LAB1.02',teacher:'乙',min:0};
+  const row={code:'LAB1',teacher:'甲',section:'LAB1.01',pool:'A',t:4};
+  db.history=[one,alias,two];
+  const raw=structuredClone(db.history),y=M.priced(db)(row);
+  a.equal(y.forecast.n,2);a.equal(y.evidence.length,2);
+  a.match(y.referenceWarning,/重复/);a.deepEqual(db.history,raw);
+  const z=F.replay(row,db.history);
+  a.equal(z.n,2);a.equal(z.falseZero,1);a.equal(z.predictedZero,1);
+  for(const conflict of [{min:36},{count:15}]){
+    db.history=[one,{...alias,...conflict}];
+    const r=M.priced(db)(row);a.equal(r.forecast.central,null);a.match(r.referenceWarning,/冲突/);
+    db.history.reverse();a.equal(M.priced(db)(row).forecast.central,null);
+    a.equal(M.priced(db)({...row,enteredMin:0}).forecast.central,0);
+    a.equal(db.history.length,2);
+  }
+});
+test('分数必须是整数或纯数字文本，异常数组不转换成真实门槛', () => {
+  for(const v of [[0],[95],false,{},NaN])a.equal(E.validPoint(v),false);
+  a.equal(E.validPoint('0'),true);a.equal(E.validPoint(0),true);
+  a.equal(F.predict({code:'Z',enteredMin:[0]},[]).central,null);
+});
+test('学期待核明确提示并保留旧版仅含未标年记录的预留依据', () => {
+  const db=school([platform('A')],[course(1,'A')]);
+  db.history=[{code:'LAB1',teacher:'甲',section:'LAB1.01',year:'',min:5}];
+  const q=M.priced(db)({code:'LAB1',teacher:'甲',pool:'A',t:3});
+  a.equal(q.forecast.central,5);a.match(q.referenceWarning,/学期.*待核/);
+});

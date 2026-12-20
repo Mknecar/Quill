@@ -6,29 +6,28 @@ const Forecast = (() => {
   'use strict';
   const E = typeof module !== 'undefined' ? require('./engine') : Engine;
 
-  function q(a, f) {
-    if (!a.length) return null;
-    const sorted = [...a].sort((a, b) => a - b),
-      p = f * (sorted.length - 1),
-      k = Math.floor(p);
-    return sorted[k] + (sorted[Math.min(k + 1, sorted.length - 1)] - sorted[k]) * (p - k);
+  function sortedQ(sorted, f) {
+    if (!sorted.length) return null;
+    const p = f * (sorted.length - 1), k = Math.floor(p);
+    return sorted[k] + (sorted[Math.min(k+1,sorted.length-1)] - sorted[k]) * (p-k);
   }
+  function q(a, f) { return sortedQ([...a].sort((x,y)=>x-y), f); }
   function mixCenter(a) {
-    const p = q(a, 0.85);
-    return 0.72 * q(a, 0.5) + (0.28 * E.sum(a, (x) => Math.min(x, p))) / a.length;
+    const p = sortedQ(a, 0.85);
+    return 0.72 * sortedQ(a, 0.5) + (0.28 * E.sum(a, (x) => Math.min(x, p))) / a.length;
   }
   function predict(r, history = [], prior = []) {
     const budget = r.policy?.budget ?? 100;
     const cap = (x) => E.clamp(0, budget, Math.round(x));
     const code = r.code || E.courseKey(r.section);
-    const all = history.filter((x) => x.code === code && E.validPoint(x.min));
+    const all = history.filter((x) => x.code === code && E.validPoint(x.min) && +x.min <= budget);
     const teacher = E.teacherKey(r.teacher);
     const same = teacher ? all.filter((o) => E.teacherKey(o.teacher) === teacher) : [];
-    const exact = r.section && same.some((x) => x.section === r.section);
-    const manual = E.validPoint(r.enteredMin);
+    const exact = r.section && same.some((x) => classKey(x.section) === classKey(r.section));
+    const manual = E.validPoint(r.enteredMin) && +r.enteredMin <= budget;
     const local = manual ? [{ min: +r.enteredMin }] : same;
-    const direct = local.map((x) => +x.min);
-    const dist = all.length ? all.map((x) => +x.min) : manual ? direct : [];
+    const direct = local.map((x) => +x.min).sort((x,y)=>x-y);
+    const dist = all.length ? all.map((x) => +x.min).sort((x,y)=>x-y) : manual ? direct : [];
     // 缺同课样本时只分配可用预算。跨课的分位数不能代表这门课的线。
     if (!dist.length)
       return {
@@ -58,27 +57,33 @@ const Forecast = (() => {
     const ratio = Number.isFinite(m) && m > 0 && priorWin ? E.clamp(0, 0.4, Math.log(priorWin / m)) : 0;
     const capacityEffect = ratio * (1 + Math.sqrt(blend)) * 1.35;
     // 同班同师和手录保持原口径；其余少量向中位数收缩，防单个极端班拉偏。
-    const original = cap(blend + capacityEffect), mid = q(dist, 0.5);
-    const centerLine = manual || exact ? original :
-      cap(0.75 * original + 0.125 * (mid + (direct.length ? q(direct, 0.5) : mid) + 2 * capacityEffect));
-    const ranked = dist.slice().sort((a, b) => a - b);
+    const original = cap(blend + capacityEffect), mid = sortedQ(dist, 0.5);
+    const anchor = manual || exact ? original :
+      cap(0.75 * original + 0.125 * (mid + (direct.length ? sortedQ(direct, 0.5) : mid) + 2 * capacityEffect));
+    const wide = !manual && budget > 0 && direct.length === 2 && direct[1] - direct[0] >= budget / 2;
+    const zero = !manual && direct.length && direct.at(-1) === 0;
+    const centerLine = wide ? cap((direct[0] + direct[1]) / 2 + capacityEffect) :
+      zero ? cap(capacityEffect) : anchor;
+    const ranked = dist;
     const upperOrder = tau => cap(ranked[Math.min(ranked.length, Math.ceil((ranked.length + 1) * tau)) - 1] +
       capacityEffect);
     const reserve = manual || all.length < 2 ? null : { balanced: upperOrder(0.8), strict: upperOrder(0.9) };
     const width = Math.max(
       1.5,
-      (q(dist, 0.8) - q(dist, 0.2)) * 0.65,
-      direct.length > 1 ? (q(direct, 0.85) - q(direct, 0.15)) * 0.8 : 0
+      (sortedQ(dist, 0.8) - sortedQ(dist, 0.2)) * 0.65,
+      direct.length > 1 ? (sortedQ(direct, 0.85) - sortedQ(direct, 0.15)) * 0.8 : 0
     );
     const spread =
       width * (direct.length ? 0.68 : 1) + (all.length ? 0 : 4) + Math.max(0, Math.sqrt(centerLine) * 0.42);
-    const low = cap(centerLine - spread),
-      high = cap(centerLine + spread);
+    const low = cap(Math.min(centerLine - spread, wide ? direct[0] : anchor)),
+      high = cap(Math.max(centerLine + spread, wide ? direct[1] : anchor));
     const empirical = manual
       ? { scenarios: [centerLine] }
       : distribution(dist, direct, v => cap(v + capacityEffect));
     return {
       central: centerLine,
+      anchor,
+      method: manual ? 'manual' : wide ? 'wide' : zero ? 'zero' : 'pooled',
       original,
       reserve,
       low,
@@ -91,35 +96,87 @@ const Forecast = (() => {
       priorWin,
       capacityEffect: E.round(capacityEffect),
       ...empirical,
-      courseStress: manual ? null : cap(q(dist, 0.8) + capacityEffect),
+      courseStress: manual ? null : cap(sortedQ(dist, 0.8) + capacityEffect),
     };
   }
+  // 价格计算和历史核对使用完全相同的学期解析。无年份的旧表保持可用。
+  function academicTerm(value) {
+    const raw = String(value ?? '').normalize('NFKC').replace(/[\s第]/g, '')
+      .replace(/[–—~至/]/g, '-').replace(/学年|年度/g, '').replace(/(?:学期|季)$/, '');
+    const m = raw.match(/^(\d{4})-(\d{4})-?([12一二上下秋春])$/);
+    if (m) return +m[2] === +m[1] + 1
+      ? {year: +m[1], term: /^[1一上秋]$/.test(m[3]) ? 1 : 2} : {invalid: true};
+    const year = raw.match(/^(\d{4})(?:-(\d{4}))?$/);
+    if (year) return year[2] && +year[2] !== +year[1]+1 ? {invalid: true} : {year: +year[1]};
+    return /^\d{4}/.test(raw) ? {invalid: true} : null;
+  }
+  const classKey = v => String(v ?? '').normalize('NFKC').trim().toUpperCase();
+
+  // 只合并能确定为同一学期、同一教学班的记录，不改写原始资料。
+  // 同一班的重复记录不能给估计加权。两种互相冲突的数字都保留在原表，等待核对。
+  function historyBatch(data) {
+    const grouped = new Map(), rows = [];
+    let duplicates = 0, conflicts = 0, undated = 0;
+    for (const h of data) {
+      const when = academicTerm(h.year), section = classKey(h.section);
+      if (!when?.term) undated++;
+      if (!when?.term || !section) { rows.push(h); continue; }
+      const key = JSON.stringify([h.code, when.year, when.term, section]);
+      const prior = grouped.get(key);
+      if (prior === undefined) {
+        grouped.set(key, rows.length);
+        rows.push(h);
+        continue;
+      }
+      const old = rows[prior];
+      if (!old) continue;
+      if (+h.min !== +old.min || (E.present(old.count) && E.present(h.count) && +old.count !== +h.count)) {
+        rows[prior] = null;
+        conflicts++;
+        continue;
+      }
+      duplicates++;
+      const a = E.teacherKey(old.teacher), b = E.teacherKey(h.teacher);
+      const joint = a === b ? old.teacher : [...new Set([a,b].flatMap(t=>t.split('/')).filter(Boolean))].sort().join('/');
+      rows[prior] = { ...old, teacher: joint, count: old.count ?? h.count };
+    }
+    return { rows: rows.filter(Boolean), duplicates, conflicts, undated };
+  }
+
   // 按课程复核。能排序的同期历史只用更早的学年训练，只有一期时做表内留一。
   function replay(r, history) {
     const budget = r.policy?.budget ?? 100;
-    const data = history.filter(h => h.code === r.code && E.validPoint(h.min) && +h.min <= budget);
+    const batch = historyBatch(history.filter(h => h.code === r.code && E.validPoint(h.min)));
+    const data = batch.rows.filter(h => +h.min <= budget);
     if (data.length < 2) return { reason: '可用同课样本不足两条，暂时不能试算误差。' };
     if (data.length > 240) return { reason: '可用记录超过 240 条，请缩小到可比较的同期数据后再试。' };
-    const academicTerm = value => {
-      const m = String(value || '').normalize('NFKC').trim().match(/^(\d{4})[-/](\d{4})[-/]([12])$/);
-      return m && +m[2] === +m[1] + 1 ? { year: +m[1], term: +m[3] } : null;
-    };
     const dates = data.map(x => academicTerm(x.year));
-    const chronological = dates.every(Boolean) && new Set(dates.map(x => x.term)).size === 1 &&
+    if (dates.some(x => x?.invalid)) return { reason: '学年或学期无法识别，请先核对年份。' };
+    const chronological = dates.every(x => x?.term) && new Set(dates.map(x => x.term)).size === 1 &&
       new Set(dates.map(x => x.year)).size > 1;
     const last = chronological ? Math.max(...dates.map(x => x.year)) : null;
-    if (!chronological && new Set(data.map(x => x.year || '')).size > 1)
+    const periods = new Set(dates.map((v,i) => v ? v.year + '-' + (v.term || '') : data[i].year || ''));
+    if (!chronological && periods.size > 1)
       return { reason: '历史包含多个时期，无法确认均为同一学期。仅对同一期或标准学年学期的同期数据试算。' };
     const errors = [];
+    let within10=0, positive=0, positiveHits=0, predictedZero=0, falseZero=0;
+    const ids=data.map(x=>classKey(x.section));
     for (const [i, h] of data.entries()) {
       if (chronological && dates[i].year !== last) continue;
-      const rest = data.filter((_, j) => chronological ? dates[j].year < last : j !== i);
-      // 不带入手录线、本轮容量、中选人数或被遮住的分数。
+      // 同一期同班的另一教师行也须遮住，避免用同一班的已知结果作答。
+      const rest = data.filter((_, j) => chronological ? dates[j].year < last :
+        j !== i && (!ids[i] || ids[i] !== ids[j]));
       const f = predict({ policy: r.policy, code: h.code, section: h.section, teacher: h.teacher }, rest);
-      if (E.validPoint(f.central)) errors.push(f.central - h.min);
+      if (!E.validPoint(f.central)) continue;
+      const error = f.central - h.min;
+      const hit = 10 * Math.abs(error) <= +h.min;
+      if (f.central === 0) { predictedZero++; if (+h.min > 0) falseZero++; }
+      errors.push(error);
+      within10 += +hit;
+      if (+h.min > 0) { positive++; positiveHits += +hit; }
     }
     if (!errors.length) return { reason: '没有可独立验证的教学班。' };
-    return { n: errors.length, chronological, last,
+    return { n: errors.length, chronological, last, within10, positive, positiveHits, predictedZero, falseZero,
       mae: E.sum(errors, x => Math.abs(x)) / errors.length,
       within: errors.filter(x => Math.abs(x) <= 1).length,
       under: errors.filter(x => x < 0).length,
@@ -127,15 +184,23 @@ const Forecast = (() => {
   }
   // 同课各班共占一份，同师每班额外占一份，不将加权记录算作新增样本。
   function distribution(dist, same, adjust) {
-    const bins = new Map();
-    function add(v, weight) {
-      const k = adjust(v);
-      bins.set(k, (bins.get(k) || 0) + weight);
+    const scenarios = [], mass = [], weight = 1 / dist.length;
+    for (const v of dist) {
+      const line = adjust(v);
+      if (scenarios.at(-1) !== line) {
+        scenarios.push(line);
+        mass.push(0);
+      }
+      mass[mass.length-1] += weight;
     }
-    for (const v of dist) add(v, 1 / dist.length);
-    for (const v of same) add(v, 1);
-    const scenarios = [...bins.keys()].sort((a, b) => a - b);
-    return { scenarios, mass: scenarios.map(v => bins.get(v) / (same.length + 1)) };
+    let j=0;
+    for (const v of same) {
+      const line=adjust(v);
+      while (j+1 < scenarios.length && scenarios[j] < line) j++;
+      mass[j]++;
+    }
+    for (let i=0; i<mass.length; i++) mass[i]/=same.length+1;
+    return { scenarios, mass };
   }
   function quantile(f, tau) {
     if (!f?.mass?.length) return null;
@@ -176,15 +241,16 @@ const Forecast = (() => {
       return lo;
     }
     const weight = mode === 'strict' ? 1.2 : mode === 'edge' ? 0.22 : 0.6;
-    const safety = row.guardLine, base = row.forecastMin ?? row.min ?? f.central;
+    const base = row.forecastMin ?? row.min ?? f.central, priority=E.priority(row);
+    const safety = E.validPoint(row.guardLine) ? +row.guardLine + margin : 0;
     return x => {
-      const hit = 1 - total[firstAtLeast(x)];
-      const j = firstAtLeast(x - margin + 1);
+      const start = firstAtLeast(x), hit = 1 - total[start];
+      const j = margin === 1 ? start : firstAtLeast(x - margin + 1);
       const loss = total[j] - x * ratio[j];
       const worst = Math.min(0.2, total[j]) - x * tail[j];
-      const gap = E.validPoint(safety) ? Math.max(0, 1 - x / (safety + margin)) : 0;
+      const gap = safety ? Math.max(0, 1 - x / safety) : 0;
       const buffer = 1 / Math.max(1, x - base);
-      return E.priority(row) * (4 * hit - 0.35 * loss - weight * worst / 0.2 - gap - buffer);
+      return priority * (4 * hit - 0.35 * loss - weight * worst / 0.2 - gap - buffer);
     };
   }
   function riskUtility(row, x, mode) {
@@ -208,7 +274,7 @@ const Forecast = (() => {
     if (!E.validPoint(value)) return null;
     const prev = E.present(r.oldMin) ? r.oldMin : r.min;
     const protectedCenter = mode !== 'edge' && windowRule(r).level !== 'flex' && E.validPoint(r.forecast.original)
-      ? Math.max(+r.forecast.original, +value) : +value;
+      ? Math.max(+r.forecast.original, +value, r.forecast.anchor ?? 0) : +value;
     // 默认分配也参考同师往年门槛。贴线模式保留原点估计，必保教师例外。
     if (
       windowRule(r).level !== 'flex' &&
@@ -223,6 +289,12 @@ const Forecast = (() => {
     return protectedCenter;
   }
   function prepare(row, mode = 'balanced') {
+    // 再次计算已展示的草案时，旧边际、教师参考和上限不能反过来影响这次求解。
+    if (Object.hasOwn(row, 'forecastMin')) {
+      const { forecastMin, oldMin, margin, windowPolicy, maxBid, reserveMax, guardLine, floorBid,
+        points, provisional, urgentBid, protected: pinned, loss, gain, delta, utilityAt, utilities, ...source } = row;
+      row = source;
+    }
     const f = row.forecast,
       old = row.min,
       rule = windowRule(row),
@@ -288,7 +360,7 @@ const Forecast = (() => {
       if (s.error) return s;
       // 第二次求解只增加最后窗口的高位保护，不从已定价课程、必保或手动锁分扣钱。
       const canMove = r => r.forecast?.unpriced && !E.present(r.lock) &&
-        r.windowPolicy.level === 'last' && r.pref !== 'keep';
+        r.windowPolicy.level === 'last' && r.pref !== 'keep' && r.pref !== 'red';
       let result = s;
       if (!s.items.some(r => r.policy?.full) && s.items.some(r => r.reserveMax > r.maxBid) &&
           (s.left || s.items.some(r => canMove(r) && r.points > reserveFloor(r, mode)))) {
@@ -425,6 +497,9 @@ const Forecast = (() => {
   }
   return {
     predict,
+    academicTerm,
+    historyBatch,
+    classKey,
     replay,
     solve,
     prepare,
