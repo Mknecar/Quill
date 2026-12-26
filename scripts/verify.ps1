@@ -7,17 +7,19 @@ $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
 Push-Location -LiteralPath $project
 try{
-    node --test --test-reporter=spec tests/planner.test.cjs tests/schools.test.cjs
+    node --test --test-reporter=spec tests/planner.test.cjs tests/schools.test.cjs tests/radar.test.cjs
     if($LASTEXITCODE){throw '计算与导入测试失败'}
     & "$PSScriptRoot/build.ps1" -WebOnly:$WebOnly -SdkPackage $SdkPackage
     $testPath=Join-Path $project ('build/qa-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
     [IO.Directory]::CreateDirectory($testPath)|Out-Null
     $env:TEMP=$env:TMP=$testPath
     if($Browser){
-        node tests/ui.cjs dist/Quill-1.5.4-Offline.html
+        node tests/ui.cjs dist/Quill-1.6.0-Offline.html
         if($LASTEXITCODE){throw '浏览器交互测试失败'}
-        node tests/school-ui.cjs dist/Quill-1.5.4-Offline.html
+        node tests/school-ui.cjs dist/Quill-1.6.0-Offline.html
         if($LASTEXITCODE){throw '跨校导入与规则界面测试失败'}
+        node tests/radar-ui.cjs dist/Quill-1.6.0-Offline.html
+        if($LASTEXITCODE){throw '雷达交互测试失败'}
     }
     if(!$WebOnly){
         $check=Join-Path $testPath 'UpdateCheck.exe'
@@ -27,7 +29,7 @@ try{
         & $check
         if($LASTEXITCODE){throw '更新校验测试失败'}
         & "$PSScriptRoot/check-access.ps1" -TestPath $testPath
-        $setup=Join-Path $project 'dist/Quill-1.5.4-Setup-x64.exe'
+        $setup=Join-Path $project 'dist/Quill-1.6.0-Setup-x64.exe'
         $proc=Start-Process -FilePath $setup -ArgumentList '--self-test' -WorkingDirectory (Split-Path $setup) -WindowStyle Hidden -PassThru
         if(!$proc.WaitForExit(85000)){throw '安装包自检超时'}
         if($proc.ExitCode -ne 0){throw "安装包自检未通过，代码 $($proc.ExitCode)。详见 $testPath"}

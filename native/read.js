@@ -110,7 +110,9 @@
         }
       }
       advance();
-      const val = (i) => text(expanded[i]);
+      // 已选列表仍要导入正式课，但它的名额不能用来判断能否补选。
+      const elected = !!row.closest('#electedLessonList');
+      const val = (i) => elected && ['load', 'registered', 'left'].includes(roles[i]) ? '' : text(expanded[i]);
       let parsed;
       if (audit && expanded.length === 8) {
         if (!/^[a-z]\d{7}$/i.test(val(1))) continue;

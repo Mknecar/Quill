@@ -384,6 +384,7 @@
       '<div class="welcome"><section class="hero"><div class="hero-copy"><div class="eyebrow"><span></span>首次使用</div><h1>排好下一学期的课</h1><p>导入自己的培养方案和开课表，看看还缺哪些学分，哪些课会撞时间。</p><div class="row wrap">' +
       b('import', '导入我的课程', 'import', 'primary large') +
       b('demo', '体验示例', 'eye', 'large') +
+      b('radar', '余量雷达', 'search', 'large') +
       '</div></div>' +
       Art.hero +
       '</section>' +
@@ -540,7 +541,7 @@
       title(
         tabs.plan,
         (p().major ? p().major + ' · ' : '') + E.termLabel(t) + ' · ' + db.courses.length + ' 门已录入',
-        b('suggest', '按学分找课', 'settings') + b('new', '添加课程', 'add')
+        b('radar', '余量雷达', 'search', 'tint') + b('suggest', '按学分找课', 'settings') + b('new', '添加课程', 'add')
       ) +
       '<div class="main-layout"><section class="card list"><div class="filters"><div class="search">' +
       I('search', 17) +
@@ -1219,7 +1220,7 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.5.4 · 独立开发的个人规划工具',
+        'Quill · 1.6.0 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
       '<div id="version-controls">' + updateControls() + '</div>' +
@@ -1260,6 +1261,13 @@
       ) +
       helpItem(
         5,
+        '补选时先看余量',
+        '先导入已选课表，再用雷达预览可选班次。只读你提供的表格，余量变化后请重新读取，考试与资格另核。',
+        'radar',
+        '余量雷达'
+      ) +
+      helpItem(
+        6,
         '到官网完成选课',
         '本地草案不会提交到学校。核对名额、投分平台和截止时间后，在教务网站确认。选课结果公布后重新导入已选课表。',
         'portal',
@@ -1914,6 +1922,18 @@
   }
   let importOrigin = '', columnDraft = null;
   let importRevision = 0, fileRevision = 0, loading = false;
+  function radarMode() {
+    if (!$('#radar-help')) return;
+    const active = v('kind') === 'radar';
+    $('#radar-help').hidden = !active;
+    $('#dialog-title').textContent = active ? '补选余量雷达' : v('kind') === 'rules' ? '导入平台规则' : '导入课程资料';
+    $('.modal-head p').textContent = active ? '只读预览，不会修改课表或提交选课。' : '只保留识别出的课程字段。确认前不会修改本机资料。';
+    const button = $('#modal [data-act="preview"]');
+    if (button && !loading) button.innerHTML = I('eye') + (active ? '查看余量' : '预览数据');
+    const paste = $('#paste');
+    paste.placeholder = active ? SeatRadar.template.join('\t') : '课程代码\t课程名称\t学分\t建议学期';
+    $('#import-help').hidden = active;
+  }
   function invalidatePreview() {
     importRevision++;
     preview = null;
@@ -1922,12 +1942,13 @@
       $('#import-entry').hidden = false;
       $('.modal-actions').innerHTML = cancel + b('preview', '预览数据', 'eye', 'primary');
     }
+    radarMode();
   }
   function setImportBusy(flag) {
     loading = flag;
     for (const el of $$('#modal [data-act="preview"], #modal [data-act="map-columns"], #modal [data-act="commit-import"]')) {
       el.disabled = flag;
-      if (el.dataset.act === 'preview') el.innerHTML = I('eye') + (flag ? '正在读取…' : '预览数据');
+      if (el.dataset.act === 'preview') el.innerHTML = I('eye') + (flag ? '正在读取…' : v('kind') === 'radar' ? '查看余量' : '预览数据');
     }
   }
   async function loadSource(read) {
@@ -2044,6 +2065,17 @@
       if (!fields.length) await openMapper();
       throw Error(conflict);
     }
+    if (v('kind') === 'radar') {
+      const snapshot = SeatRadar.scan(rows, draft, db, +v('defaultTerm'));
+      preview = null;
+      $('#import-entry').hidden = true;
+      $('.modal-actions').innerHTML = b('back-preview', '更换表格', 'undo') +
+        (native && portalUI.active() ? b('return-radar', '返回教务', 'school', 'tint') : '') +
+        b('close', '完成', 'check', 'primary');
+      showSeatRadar($('#preview'), snapshot, { h, b, field, grid, check, toast, msg, term: E.termLabel(snapshot.term) });
+      $('.modal-body').scrollTop = 0;
+      return;
+    }
     const result = T.parse(rows, db, v('kind'), +v('defaultTerm'), draft);
     if (draft.custom && draft.id) {
       const old = db.layouts.filter((x) => x.id !== draft.id);
@@ -2078,9 +2110,10 @@
       kind === 'rules' ? '导入平台规则' : '导入课程资料',
       '<div id="import-entry">' +
         grid(
-          dropdown('表格内容', 'kind', options(T.kinds, kind)) +
+          dropdown('表格内容', 'kind', options({ ...T.kinds, radar: '余量雷达（只读）' }, kind)) +
             dropdown('缺少实际学期时使用', 'defaultTerm', termOpts(p(), p().term, true))
         ) +
+        '<div id="radar-help" hidden>' + msg('选好对照学期，再读取可选班次或粘贴带班号、余量和上课时间的表格。先在「已选课表」录入正式课，才能核对时间。雷达只看当前表，不写入课程。') + '</div>' +
         '<div id="source-info" class="heading"><strong>' +
         p().year +
         ' 级 · ' +
@@ -2103,11 +2136,12 @@
         (kind === 'rules'
           ? msg('表头至少包含平台名称和选课方式。投分平台还要有投分总数。先预览，确认后才替换规则。')
           : '') +
-        '<p class="sub">支持 .xlsx、CSV 和制表符文本。先导入培养方案，再补成绩、班次和历史权重。学期可写「大二下」「4」或「1,3,5」。</p></div><div id="preview"></div>',
+        '<p class="sub" id="import-help">支持 .xlsx、CSV 和制表符文本。先导入培养方案，再补成绩、班次和历史权重。学期可写「大二下」「4」或「1,3,5」。</p></div><div id="preview"></div>',
       cancel + b('preview', '预览数据', 'eye', 'primary'),
       true,
       '只保留识别出的课程字段。确认前不会修改本机资料。'
     );
+    radarMode();
     if (importBook) {
       showSheets();
       if (importOrigin && tables.length === 1) prepareImport().catch(fail);
@@ -2440,6 +2474,12 @@
         case 'import':
           importer();
           break;
+        case 'radar':
+          importer('radar');
+          break;
+        case 'return-radar':
+          portalUI.portal('radar');
+          break;
         case 'import-history':
           importer('history');
           break;
@@ -2483,6 +2523,10 @@
           break;
         }
         case 'template': {
+          if (v('kind') === 'radar' && !d.kind) {
+            csv('余量雷达模板', [SeatRadar.template]);
+            break;
+          }
           const k = d.kind || v('kind'),
             name = Object.hasOwn(T.templates, k) ? k : k === 'current' ? 'classes' : 'plan';
           csv(T.kinds[name] + '模板', [T.templates[name]]);

@@ -43,6 +43,8 @@ const js = [
   'forecast',
   'model',
   'import',
+  'radar',
+  'radar-ui',
   'workbook',
   'demo',
   'art',

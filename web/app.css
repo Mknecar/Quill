@@ -1028,6 +1028,42 @@ dialog::backdrop {
   overflow: auto;
   overscroll-behavior: contain;
 }
+.radar { display: grid; gap: 14px; min-width: 0; }
+.radar-info, .radar-tools {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 13px;
+}
+.radar-info { padding: 12px 15px; background: var(--soft); border-radius: 11px; }
+.radar-info strong { color: var(--navy); font-size: 15px; }
+.radar-issues { color: var(--risk); font-size: 13px; }
+.radar-issues summary { cursor: pointer; }
+.radar .note, .radar .sub { margin: 0; }
+#radar-results { display: grid; gap: 10px; min-width: 0; }
+.radar-course {
+  --seat: #077658;
+  display: grid; grid-template-columns: minmax(0,1fr) auto;
+  gap: 14px; padding: 14px 17px; border: 1px solid var(--line);
+  border-left: 4px solid var(--seat); border-radius: 11px;
+}
+.radar-course.seat-busy, .radar-detail.seat-busy, .radar-state.seat-busy { --seat: var(--red); }
+.radar-course.seat-check, .radar-detail.seat-check, .radar-state.seat-check { --seat: var(--risk); }
+.radar-course.seat-held, .radar-course.seat-full { --seat: var(--muted); }
+.radar-main { min-width: 0; overflow-wrap: anywhere; }
+.radar-main > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; }
+.radar-main strong { font-size: 16px; }
+.radar-main p { margin: 4px 0 0; font-size: 13px; white-space: pre-line; color: var(--muted); }
+.radar-main .radar-detail, .radar-state { color: var(--seat); font-weight: 600; }
+.radar-state { font-size: 12px; }
+.radar-main bdi { user-select: all; color: var(--navy); }
+.radar-numbers { display: grid; align-content: start; gap: 2px; justify-items: end; font-variant-numeric: tabular-nums; }
+.radar-numbers strong { color: var(--seat); font-size: 18px; }
+.radar-numbers .btn { margin-top: 6px; }
+@media (max-width: 520px) {
+  .radar-course { padding: 12px; gap: 8px; grid-template-columns: minmax(0,1fr); }
+  .radar-numbers { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .radar-numbers .btn { margin: 0 0 0 auto; }
+  .radar .form-grid { grid-template-columns: minmax(0,1fr); }
+}
 .modal-actions {
   border-top: 1px solid var(--line);
   padding: 15px 25px;

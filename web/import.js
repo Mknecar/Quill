@@ -419,6 +419,6 @@ const Tables = (() => {
     grades: ['课程代码', '课程名称', '学分', '修读学期', '成绩', '绩点', '状态'],
     history: ['课程代码', '教师', '课程序号', '历史学期', '最低权重', '中选人数'],
   };
-  return { kinds, templates, parse, delimited, csv, key, header, detect, termList, state, nature };
+  return { kinds, templates, parse, delimited, csv, key, header, detect, termList, combinedTerm, state, nature };
 })();
 if (typeof module !== 'undefined') module.exports = Tables;

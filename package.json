@@ -1,13 +1,13 @@
 {
   "name": "quill-course-planner",
-  "version": "1.5.4",
+  "version": "1.6.0",
   "description": "Quill · 本地课程规划、学分核对、课表冲突和投分建议",
   "license": "MIT",
   "private": true,
   "engines": { "node": ">=22.15.0" },
   "scripts": {
     "build": "node scripts/bundle.cjs",
-    "test": "node --test tests/planner.test.cjs tests/schools.test.cjs",
-    "test:ui": "node scripts/bundle.cjs && node tests/ui.cjs && node tests/school-ui.cjs"
+    "test": "node --test tests/planner.test.cjs tests/schools.test.cjs tests/radar.test.cjs",
+    "test:ui": "node scripts/bundle.cjs && node tests/ui.cjs && node tests/school-ui.cjs && node tests/radar-ui.cjs"
   }
 }

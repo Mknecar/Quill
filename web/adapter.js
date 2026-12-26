@@ -16,14 +16,18 @@ const Adapter = (() => {
     type: '课程修读性质|必选类别|必选修标志|修课类别|必选修类别|选课性质|课程属性名称|必修/选修|Course Type|Requirement',
     group:
       '培养模块|修读模块|学分类型|课程模块名称|课程归属|学分归属|所属课程组|方向模块|Category|Course Group|Module Group',
-    time: '上课周节|上课时段|授课时间|周次与节次|上课安排|周学时安排|教学时间|Meeting Time|Class Time|Schedule|Timetable',
+    time: '上课周节|上课时段|授课时间|周次与节次|上课安排|课程安排|上课时间地点|上课时间和地点|周学时安排|教学时间|Meeting Time|Class Time|Schedule|Timetable',
+    campus: '校区名称|开课校区|上课校区|Campus',
+    load: '已选/上限|已选人数/容量/余量|已选人数/上限人数/剩余人数|Enrolled/Capacity|Enrolled/Capacity/Remaining',
+    registered: '已选|选课人数|当前人数|已报名人数|Enrolled|Current Enrollment|Seats Taken',
+    left: '余量|剩余|剩余名额|剩余容量|可选人数|Available Seats|Seats Left|Remaining|Seats Available',
     place: '授课地点|上课教室|教室名称|教学场地|Room|Venue|Location|Classroom',
     exam: '考试日期及时间|考试时间安排|Exam Time|Final Exam',
     score: '总成绩|期末总评|学期成绩|课程总评|Grade|Final Grade|Mark',
     gp: '成绩绩点值|绩点值|Grade Point|Grade Points',
     status: '完成状态|选课状态|课程状态|学习状态|Enrollment Status',
     passed: '通过标志|是否及格|是否合格|Passed',
-    capacity: '选课容量|课容量|人数上限|最大人数|限选人数|Seats|Capacity Limit',
+    capacity: '选课容量|课容量|人数上限|最大人数|限选人数|上限|Seats|Capacity Limit',
     pool: '平台名称|平台名|选课分区|选课分组|选课平台名称|分区|选课类别|Platform|Pool Name|Bid Pool',
     min: '最低录取权重|上年最低权重|历年最低分|投分参考|Bid Cutoff|Minimum Winning Bid',
     method:
@@ -60,6 +64,10 @@ const Adapter = (() => {
     gp: '绩点',
     pool: '平台名称',
     capacity: '课程容量',
+    campus: '校区',
+    load: '已选/上限/剩余',
+    registered: '已选人数',
+    left: '剩余人数',
     min: '参考权重',
     count: '中选人数',
     memo: '备注',
@@ -92,7 +100,7 @@ const Adapter = (() => {
       (x) =>
         x.length >= 4 &&
         x.length < 32 &&
-        !['memo', 'score', 'gp', 'min', 'budget', 'passed'].includes(map.get(x))
+        !['memo', 'score', 'gp', 'min', 'budget', 'passed', 'load', 'registered', 'left', 'campus'].includes(map.get(x))
     );
     const fuse = new Fuzzy(candidates, {
       includeScore: true,

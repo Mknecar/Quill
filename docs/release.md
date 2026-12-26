@@ -17,6 +17,7 @@ npm install --no-save --package-lock=false playwright
 node scripts/bundle.cjs
 node tests/ui.cjs
 node tests/school-ui.cjs
+node tests/radar-ui.cjs
 ```
 
 页面测试在离线环境使用虚构数据。教务网址由浏览器测试路由返回本地合成表格。该测试不验证真实教务站点、认证方式、登录跳转或特定学生的选课资格。
