@@ -265,6 +265,21 @@ namespace Quill {
                     Session();
                 });return;
             }
+            const string startWatch="start-watch:",stopWatch="stop-watch:";
+            if(msg.StartsWith(stopWatch,StringComparison.Ordinal)){
+                if(school!=null&&!school.IsDisposed)school.CancelWatch(msg.Substring(stopWatch.Length));
+                return;
+            }
+            if(msg.StartsWith(startWatch,StringComparison.Ordinal)){
+                var source=school;
+                if(source==null||source.IsDisposed||parked||msg.Length>2100)return;
+                BeginInvoke((Action)delegate{
+                    if(IsDisposed||parked||source!=school||source.IsDisposed||web.CoreWebView2.Source!=Home)return;
+                    if(!source.RequestWatch(msg.Substring(startWatch.Length)))
+                        Send("{\"type\":\"message\",\"text\":\"这次读取已失效或不支持跟随。请在教务窗口重新读取原表。\"}");
+                });
+                return;
+            }
             const string prefix="request-school:";
             if(!msg.StartsWith(prefix,StringComparison.Ordinal)||requesting)return;
             string entry=msg.Substring(prefix.Length);
@@ -290,7 +305,7 @@ namespace Quill {
                     permission.Grant(entry,true);
                     var window=new School(root,entry,permission,delegate(string payload) {
                         if(IsDisposed||permission.Closed||school==null||school.IsDisposed)return;
-                        Send("{\"type\":\"tables\",\"origin\":\""+permission.ReadOrigin+"\",\"tables\":"+payload+"}");
+                        Send("{\"type\":\"tables\",\"origin\":\""+permission.ReadOrigin+"\",\"readId\":\""+school.ReadId+"\",\"tables\":"+payload+"}");
                         Activate();
                     },Session,HandEntry);
                     school=window;

@@ -8,7 +8,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace Quill {
-    internal sealed class School:Form {
+    internal sealed partial class School:Form {
         readonly WebView2 browser;
         readonly Label location,tip;
         readonly Button read;
@@ -26,7 +26,7 @@ namespace Quill {
             if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
             Show();BringToFront();Activate();
         }
-        internal void End(){access.Revoke();Close();}
+        internal void End(){ForgetPage();access.Revoke();Close();}
 
         public School(string root,string entry,SchoolAccess permission,Action<string> callback,Action status,Action useManual) {
             if(!SchoolAccess.ValidStart(entry)||permission==null||permission.ReadOrigin!=SchoolAccess.Origin(entry)||permission.Closed)
@@ -49,17 +49,18 @@ namespace Quill {
             for(int i=0;i<6;i++)top.ColumnStyles.Add(i==2?new ColumnStyle(SizeType.Percent,100):new ColumnStyle(SizeType.Absolute,widths[i]));
             foreach(var b in new[]{back,home,hide,revoke,read})b.Dock=DockStyle.Fill;
             top.Controls.Add(back,0,0);top.Controls.Add(home,1,0);top.Controls.Add(location,2,0);top.Controls.Add(hide,3,0);top.Controls.Add(revoke,4,0);top.Controls.Add(read,5,0);
-            tip=Ui.Label("请自行登录后找到课程或规则表。每次只读取你点击时的当前页。",9,false,Ui.Gray);
+            tip=Ui.Label("本人登录后点「读取本页」。如需跟随选课表，可在余量雷达关注班次后另行授权。",9,false,Ui.Gray);
             tip.Height=46;tip.Padding=new Padding(12,0,10,0);tip.Dock=DockStyle.Bottom;
             browser=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=Color.White};
             browser.CreationProperties=new CoreWebView2CreationProperties {UserDataFolder=root+"-School",IsInPrivateModeEnabled=true};
             Controls.Add(browser);Controls.Add(tip);Controls.Add(top);
+            SetupWatch();
             back.Click+=delegate{if(browser.CanGoBack)browser.GoBack();};
             home.Click+=delegate{if(browser.CoreWebView2!=null)browser.CoreWebView2.Navigate(start);};
             hide.Click+=delegate{if(!reading&&!asking)Hide();};
             revoke.Click+=delegate{End();};
             read.Click+=async delegate {await Collect();};
-            FormClosing+=delegate{access.Revoke();};
+            FormClosing+=delegate{ForgetPage();access.Revoke();};
             FormClosed+=delegate{siteTip.Dispose();};
             Shown+=async delegate{
                 if(initialized)return;
@@ -76,12 +77,14 @@ namespace Quill {
                     core.Settings.IsGeneralAutofillEnabled=false;
                     core.Settings.AreDevToolsEnabled=false;
                     core.PermissionRequested+=delegate(object sender,CoreWebView2PermissionRequestedEventArgs e){e.State=CoreWebView2PermissionState.Deny;};
+                    core.WebResourceResponseReceived+=WatchResponse;
                     core.DownloadStarting+=delegate(object sender,CoreWebView2DownloadStartingEventArgs e){e.Cancel=true;tip.Text="如需下载文件，请使用自己的浏览器。";};
                     core.LaunchingExternalUriScheme+=delegate(object sender,CoreWebView2LaunchingExternalUriSchemeEventArgs e){e.Cancel=true;};
                     core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.Document);
                     core.WebResourceRequested+=ConfirmDocument;
                     core.NavigationStarting+=Navigating;
                     core.SourceChanged+=delegate{
+                        ForgetPage();
                         access.Navigating();
                         string origin=SchoolAccess.Origin(core.Source);
                         if(origin!=null){location.Text=origin;siteTip.SetToolTip(location,origin);}
@@ -113,6 +116,7 @@ namespace Quill {
             read.Text=access.CanRead(url)||!read.Enabled?"读取本页":"授权本站";
         }
         void Navigating(object sender,CoreWebView2NavigationStartingEventArgs e){
+            ForgetPage();
             access.Navigating();ready=false;read.Enabled=false;
             string dest=SchoolAccess.Origin(e.Uri);
             if(dest==null||access.Closed){e.Cancel=true;tip.Text="已阻止非 HTTPS 或不支持的跳转。请在浏览器复制课程表。";return;}
@@ -157,14 +161,17 @@ namespace Quill {
                 tip.Text="已授权此站点。请检查当前页面，再点击「读取本页」。";
                 UpdateButton();return;
             }
+            ForgetPage();
             reading=true;read.Enabled=false;
             try{
-                var script=access.Reader(Ui.Resource("reader.js"),before);
+                string id=Guid.NewGuid().ToString("N");
+                var script=access.Reader(Ui.Resource("reader.js"),before).Replace("/*BATCH*/''","'"+id+"'");
                 string data=await core.ExecuteScriptAsync(script);
                 if(IsDisposed||!Visible||!access.Current(before,core.Source,revision))return;
                 if(data==null||data.Length<6||!data.StartsWith("[[")||data.Length>6000000){
                     tip.Text="未找到可读取的课程或规则表。请检查是否仍在登录页，或复制表格手动导入。";return;
                 }
+                try{batch=WatchBatch.From(data,revision,id);}catch{batch=null;}
                 Hide();transfer(data);
             }catch{if(!IsDisposed)tip.Text="读取失败，未写入数据。可改用手动导入。";}
             finally{reading=false;UpdateButton();}

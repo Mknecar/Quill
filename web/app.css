@@ -1038,6 +1038,34 @@ dialog::backdrop {
 .radar-issues { color: var(--risk); font-size: 13px; }
 .radar-issues summary { cursor: pointer; }
 .radar .note, .radar .sub { margin: 0; }
+.radar-filters, .radar-watch-actions, .radar-watch-tools, .radar-card-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+}
+.radar-filters { gap: 8px 14px; }
+.radar-watch {
+  min-width: 0; border: 1px solid var(--line); border-radius: 10px;
+  background: #f7faff; color: var(--navy);
+}
+.radar-watch > summary { padding: 10px 13px; font-size: 14px; font-weight: 650; cursor: pointer; }
+.radar-watch-count { margin-inline-start: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.radar-watch-body { padding: 0 13px 12px; }
+.radar-watch-hint { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.radar-watch-list { margin: 9px 0 0; padding: 0 0 0 27px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.radar-watch-item { padding: 7px 9px 7px 1px; }
+.radar-watch-item + .radar-watch-item { border-top: 1px solid var(--line); }
+.radar-watch-item::marker { color: var(--blue); font-size: 12px; font-weight: 650; }
+.radar-watch-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 10px; }
+.radar-watch-course { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.radar-watch-course bdi { margin-inline: 3px; color: var(--muted); }
+.radar-watch-course .radar-change { display: block; margin-top: 1px; }
+.radar-watch-actions .btn, .radar-watch-tools .btn, .radar-card-actions .btn { padding-inline: 8px; }
+.radar-watch-actions .btn { font-size: 12px; }
+.radar-watch-tools { margin: 7px 0; gap: 7px 9px; }
+.radar-rank { border-radius: 4px; padding: 1px 5px; background: var(--soft); color: var(--blue); font-size: 12px; }
+.radar .radar-change { color: var(--muted); font-size: 12px; }
+.radar .radar-change.is-change { color: var(--blue); font-weight: 600; }
+.radar .radar-change.is-open { color: #077658; font-weight: 650; }
+.radar .radar-change.is-caution { color: var(--risk); font-weight: 600; }
 #radar-results { display: grid; gap: 10px; min-width: 0; }
 .radar-course {
   --seat: #077658;
@@ -1057,11 +1085,13 @@ dialog::backdrop {
 .radar-main bdi { user-select: all; color: var(--navy); }
 .radar-numbers { display: grid; align-content: start; gap: 2px; justify-items: end; font-variant-numeric: tabular-nums; }
 .radar-numbers strong { color: var(--seat); font-size: 18px; }
-.radar-numbers .btn { margin-top: 6px; }
+.radar-card-actions { margin-top: 4px; }
 @media (max-width: 520px) {
   .radar-course { padding: 12px; gap: 8px; grid-template-columns: minmax(0,1fr); }
   .radar-numbers { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .radar-numbers .btn { margin: 0 0 0 auto; }
+  .radar-card-actions { margin: 0 0 0 auto; }
+  .radar-watch-body { padding-inline: 8px; }
+  .radar-watch-item { padding-right: 6px; }
   .radar .form-grid { grid-template-columns: minmax(0,1fr); }
 }
 .modal-actions {

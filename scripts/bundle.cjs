@@ -72,14 +72,19 @@ body = body.replace("'self' __SCRIPT__", hashes.join(' '));
 if (body.includes('__SCRIPT__') || body.includes('src="app.js"') || !body.includes('MIT License'))
   throw Error('单页生成不完整');
 if (body.includes('<script src=') || !body.includes('Apache License')) throw Error('未完成脚本内联或缺许可');
-const reader = read('native/read.js')
+const prepareReader = file => read('native/'+file+'.js')
   .replace(/\/\*ORIGIN\*\/\s*''/, "/*ORIGIN*/''")
   .replace(/\/\*HEADERS\*\/\s*\[\]/, () => JSON.stringify([...tables.header.entries()]));
-if (!reader.includes("/*ORIGIN*/''") || reader.includes('HEADERS') || !reader.includes('"课程序号"'))
+const reader=prepareReader('read'), watch=prepareReader('watch');
+if (!reader.includes("/*BATCH*/''")) throw Error('教务读取缺少批次标记');
+if ([reader,watch].some(s=> !s.includes("/*ORIGIN*/''") || s.includes('HEADERS') || !s.includes('"课程序号"')))
   throw Error('教务列名清单没有写入');
 fs.mkdirSync(target, { recursive: true });
 fs.writeFileSync(path.join(target, 'index.html'), body);
+new (require('node:vm').Script)(watch, {filename:'watch.js'});
 fs.writeFileSync(path.join(target, 'reader.js'), reader);
+fs.writeFileSync(path.join(target, 'watch.js'), watch);
+fs.writeFileSync(path.join(target, 'headers.json'), JSON.stringify(Object.fromEntries(tables.header)));
 const notices = [
   read('THIRD_PARTY_NOTICES.md'),
   'Papa Parse 5.7.2 · Matthew Holt',

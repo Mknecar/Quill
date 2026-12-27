@@ -420,6 +420,7 @@ const SchoolUI = (api) => {
     else endpoint(false);
   }
   function revoke(silent = false) {
+    if (session) api.dropWatch();
     if (native && (session || expected)) native.postMessage('revoke-school');
     session = expected = '';
     lastEntry = null;
@@ -526,6 +527,7 @@ const SchoolUI = (api) => {
             return;
           }
           if (data.origin && new URL(R.website(data.origin)).origin !== data.origin) return;
+          if (session && session !== data.origin) api.dropWatch();
           session = data.origin || '';
           if (!session) expected = '';
           render();
@@ -558,7 +560,8 @@ const SchoolUI = (api) => {
             )
           )
             throw Error('页面表格格式不受支持，请改为手动导入');
-          importer(returnKind, data.tables, session);
+          importer(returnKind, data.tables, session,
+            typeof data.readId === 'string' && /^[a-f0-9]{32}$/.test(data.readId) ? data.readId : '');
         }
         if (data.type === 'message') toast(String(data.text));
       } catch (e) {

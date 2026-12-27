@@ -3,6 +3,7 @@
   'use strict';
   const allowed = /*ORIGIN*/ '';
   if (!allowed || location.origin !== allowed || location.protocol !== 'https:') return [];
+  const batch = /*BATCH*/'';
   const fields = new Map(/*HEADERS*/ []);
   const key = (s) =>
     s
@@ -72,7 +73,7 @@
     }
     return null;
   }
-  function consume(h, rows) {
+  function consume(h, rows, source) {
     const { values, names, roles, indexes } = h;
     const legacy = allowed === 'https://eams.uestc.edu.cn' && location.pathname.startsWith('/eams/');
     const audit = legacy && names.includes('完成学分') && names.includes('通过否') && names.includes('代码');
@@ -144,7 +145,16 @@
       results.push(parsed);
       remaining--;
     }
-    if (results.length > 1) out.push(results);
+    if (results.length > 1) {
+      // 原表节点上的临时标记不写入 HTML。换表或内嵌页导航后必须重新读取。
+      if (batch) {
+        const win = source.ownerDocument.defaultView;
+        source[Symbol.for('quill.watch.source')] = {
+          id: batch, sheet: out.length, entry: win.navigation?.currentEntry?.id ?? null,
+        };
+      }
+      out.push(results);
+    }
   }
   function collect(doc, depth = 0) {
     if (depth > 3 || !remaining || hasLogin(doc) || doc.location.origin !== allowed) return;
@@ -178,7 +188,7 @@
           rows = rows.concat(Array.from(body.rows).slice(0, remaining));
         }
       }
-      if (h) consume(h, rows.slice(h.idx + 1));
+      if (h) consume(h, rows.slice(h.idx + 1), table);
     }
     for (const frame of doc.querySelectorAll('iframe,frame')) {
       try {

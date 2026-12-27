@@ -123,6 +123,9 @@
   }
   function apply(next, text, opts = {}) {
     const value = M.check(next);
+    if (opts.clear || opts.replace || ['term','count','year'].some(k=>db.profile[k]!==value.profile[k]) ||
+        value.profile.school.url !== db.profile.school.url || value.profile.school.name !== db.profile.school.name)
+      resetRadar();
     if (opts.clear || opts.replace || value.profile.school.url !== db.profile.school.url)
       portalUI.revoke(true);
     value.updated = new Date().toISOString();
@@ -1220,7 +1223,7 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.6.0 · 独立开发的个人规划工具',
+        'Quill · 1.7.0 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
       '<div id="version-controls">' + updateControls() + '</div>' +
@@ -1921,6 +1924,37 @@
     ]);
   }
   let importOrigin = '', columnDraft = null;
+  let radarRead = '', radarReadAt = 0, followingRequest = '';
+  function stopRadar() {
+    if (followingRequest && native) native.postMessage('stop-watch:' + followingRequest);
+    followingRequest = '';
+  }
+  function resetRadar() {
+    stopRadar();
+    radarRead = '';
+    radarReadAt = 0;
+    showSeatRadar.reset?.();
+  }
+  function radarControls(snapshot, rows) {
+    const scope = JSON.stringify([demo, p().school.url, p().school.name, p().year, p().count,
+      snapshot.term, importOrigin || 'manual']);
+    const now = Date.now(), id = radarRead;
+    const base = { scope, capturedAt: radarReadAt || now };
+    if (!native || !id || demo || !importOrigin || !portalUI.active() || rows !== matrix ||
+        !SeatRadar.canFollow(snapshot)) return base;
+    const sheet = Number(find('sheet')?.value || 0), revision = importRevision;
+    base.follow = items => {
+      try {
+        M.assert(!demo && !conflictTab && modal.open && portalUI.active() && id === radarRead &&
+          rows === matrix && revision === importRevision, '这张表已变，请重新从教务读取');
+        const choices = SeatRadar.followRows(snapshot,items);
+        // 仅发送已授权批次、工作表序号、行号与上课时间是否已核对。
+        native.postMessage('start-watch:' + JSON.stringify({id,sheet,choices}));
+        followingRequest = id;
+      } catch (err) { fail(err); }
+    };
+    return base;
+  }
   let importRevision = 0, fileRevision = 0, loading = false;
   function radarMode() {
     if (!$('#radar-help')) return;
@@ -1935,6 +1969,7 @@
     $('#import-help').hidden = active;
   }
   function invalidatePreview() {
+    stopRadar();
     importRevision++;
     preview = null;
     if ($('#preview')) $('#preview').innerHTML = '';
@@ -2072,7 +2107,8 @@
       $('.modal-actions').innerHTML = b('back-preview', '更换表格', 'undo') +
         (native && portalUI.active() ? b('return-radar', '返回教务', 'school', 'tint') : '') +
         b('close', '完成', 'check', 'primary');
-      showSeatRadar($('#preview'), snapshot, { h, b, field, grid, check, toast, msg, term: E.termLabel(snapshot.term) });
+      showSeatRadar($('#preview'), snapshot, { h, b, field, grid, check, toast, msg, term: E.termLabel(snapshot.term),
+        ...radarControls(snapshot, rows) });
       $('.modal-body').scrollTop = 0;
       return;
     }
@@ -2090,7 +2126,10 @@
       );
     previewData(result);
   }
-  function importer(kind = 'auto', tables = null, origin = '') {
+  function importer(kind = 'auto', tables = null, origin = '', readId = '') {
+    stopRadar();
+    radarRead = origin && tables ? readId : '';
+    radarReadAt = origin && tables ? Date.now() : 0;
     fileRevision++;
     importRevision++;
     loading = false;
@@ -2160,7 +2199,7 @@
     if (!file) return;
     await loadSource(async current => {
       matrix = importBook = null;
-      importOrigin = '';
+      importOrigin = '';radarRead = '';radarReadAt = 0;
       $('#sheets').innerHTML = '';
       find('paste').value = '';
       M.assert(file.size <= Workbook.max, '文件过大，请拆分为 12 MB 以内的表格');
@@ -2277,6 +2316,7 @@
     p,
     db: () => db,
     activeDemo: () => demo,
+    dropWatch: resetRadar,
     dialog,
     b,
     h,
@@ -2302,6 +2342,7 @@
     fail,
   });
   function demoMode(on) {
+    resetRadar();
     portalUI.revoke(true);
     demo = on;
     db = on ? example() : real;
@@ -2323,6 +2364,11 @@
       navigate('plan');
     }
   }
+  // 关注列表的局部事件会重画按钮。在捕获阶段撤销旧顺序对应的跟随。
+  document.addEventListener('click', (evt) => {
+    const action = evt.target.closest('.radar button[data-act]')?.dataset.act;
+    if (action && /^radar-watch(?:-|$)/.test(action)) stopRadar();
+  }, true);
   document.addEventListener('click', async (evt) => {
     const el = evt.target.closest('button[data-act]');
     if (!el || el.disabled) return;
@@ -2601,6 +2647,7 @@
   document.addEventListener('input', (evt) => {
     const el = evt.target;
     if (el.closest('dialog') && $('#error')) $('#error').hidden = true;
+    if (el.closest('#radar-results, .radar')) stopRadar();
     if (el.id === 'query') {
       q = el.value;
       page = 1;
@@ -2610,7 +2657,7 @@
       fileRevision++;
       invalidateMapping();
       setImportBusy(false);
-      importOrigin = '';
+      importOrigin = '';radarRead = '';radarReadAt = 0;
       matrix = importBook = null;
       $('#sheets').innerHTML = '';
       $('#file').value = '';
@@ -2662,6 +2709,7 @@
   });
   window.addEventListener('storage', (evt) => {
     if (evt.key === KEY || evt.key === null) {
+      resetRadar();
       portalUI.revoke(true);
       conflictTab = true;
       if (!demo) render();
@@ -2669,6 +2717,8 @@
   });
   modal.addEventListener('close', () => {
     if (modal.open) return;
+    stopRadar();
+    radarRead = '';radarReadAt = 0;
     fileRevision++;
     importRevision++;
     loading = false;

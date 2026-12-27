@@ -13,6 +13,9 @@ const SeatRadar = (() => {
   function seats(row) {
     let used = norm(row.registered), cap = norm(row.capacity), left = norm(row.left);
     const raw = norm(row.load).replace(/\s*[/|]\s*/g, '/');
+    // 同时给出合并列和独立列时，先分别核对原始格式，避免数值转换掩盖错列。
+    if ((used && !/^\d{1,6}$/.test(used)) || (cap && !/^\d{1,6}$/.test(cap)) ||
+        (left && !/^[+-]?\d{1,6}$/.test(left))) return invalid();
     if (raw) {
       const match = /^(\d{1,6})\/(\d{1,6})(?:\/([+-]?\d{1,6}))?$/.exec(raw);
       if (!match) return invalid();
@@ -20,8 +23,7 @@ const SeatRadar = (() => {
           (left && match[3] && +left !== +match[3])) return invalid();
       used = match[1]; cap = match[2]; left = match[3] || left;
     }
-    if ((cap && (!/^\d{1,6}$/.test(cap) || !+cap)) || (used && !/^\d{1,6}$/.test(used)) ||
-        (left && !/^[+-]?\d{1,6}$/.test(left))) return invalid();
+    if (cap && !+cap) return invalid();
     if (cap && used) {
       if (left && +left !== cap - used) return invalid();
       return { used: +used, capacity: +cap, left: cap - used };
@@ -32,11 +34,15 @@ const SeatRadar = (() => {
 
   function meetings(raw){
    const slots=[];
-   const text=String(raw||'').normalize('NFKC').replace(/[~—–－至]/g,'-').replace(/星期|礼拜/g,'周')
+   // 只把带节次的英文星期映射为周几。钟点制没有本校的节次对照，保留为待核。
+   const weekdays={mon:'一',tue:'二',wed:'三',thu:'四',fri:'五',sat:'六',sun:'日'};
+   const dayNames=/\b(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/gi;
+   const text=String(raw||'').normalize('NFKC')
+     .replace(dayNames,(word,offset,full)=>/^\s*\d{1,2}(?:\s*[-,~–—]\s*\d{1,2})*\s*(?:节|\[|\(|$|;)/.test(full.slice(offset+word.length))?'周'+weekdays[word.slice(0,3).toLowerCase()]:word).replace(/[~—–－至]/g,'-').replace(/星期|礼拜/g,'周')
      .replace(/、/g,',').replace(/[ \t]+/g,' ').replace(/ *([,-]) */g,'$1');
    // 先切星期和节次，再从相邻两段之间取周次。不能把下一段的第 7 周吃到当前段。
    const days=[...text.matchAll(/周([一二三四五六日天1-7])\s*第?\s*(\d{1,2}(?:[-,]\d{1,2})*)\s*节?/g)];
-   let missing=/待定|待排|另行|待通知|未定|待确认/.test(text)||days.length!==(text.match(/周[一二三四五六日天]|周[1-7](?=\s*第?\s*\d)/g)||[]).length;
+   let missing=/待定|待排|另行|待通知|未定|待确认|\b(?:tba|tbd)\b|\d{1,2}:\d{2}/i.test(text)||dayNames.test(text)||days.length!==(text.match(/周[一二三四五六日天]|周[1-7](?=\s*第?\s*\d)/g)||[]).length;
    let last=0;
    for(let i=0;i<days.length;i++){
     const m=days[i],end=m.index+m[0].length;
@@ -103,6 +109,22 @@ const SeatRadar = (() => {
     return { state: reason ? 'check' : 'clear', detail: reason };
   }
 
+  // 行号只属于一次预览，不序列化。传给桌面端的选择不含课表、姓名或页面地址。
+  const links = new WeakMap();
+  function followRows(snapshot, picks) {
+    const source = links.get(snapshot);
+    M.assert(source && Array.isArray(picks) && picks.length > 0 && picks.length <= 20,
+      '请从教务原表中关注 1 到 20 个班，使用原表头再试');
+    const chosen = new Set();
+    return picks.map(item => {
+      const pos = source.get(item);
+      M.assert(pos && !chosen.has(item.section) && ['clear','check'].includes(item.state),
+        '班号有重复、已选、时间冲突或记录已变，请重新核对');
+      chosen.add(item.section);
+      return {row:pos, clear:item.state === 'clear'};
+    });
+  }
+
   function scan(rows, mapping, db, term) {
     M.assert(Number.isInteger(term) && term >= 1 && term <= db.profile.count, '请先选择对照学期');
     M.assert(Array.isArray(rows) && rows.length > 1 && rows.length <= 20050, '请导入带表头的可选班次');
@@ -117,6 +139,7 @@ const SeatRadar = (() => {
     const held = M.schedule(db,term).filter(c => ['taking','assigned'].includes(c.status))
       .map(c => ({ code: code(c.code), section: code(c.section), name: c.name, schedule: meetings(c.time) }));
     const records = new Map(), invalidKeys = new Set(), issues = [];
+    const indexes = new Map();
     let outside = 0, implicit = 0;
     for (let i = at + 1; i < rows.length; i++) {
       const line = rows[i];
@@ -128,6 +151,7 @@ const SeatRadar = (() => {
         cols.forEach((k,j) => { if (k) r[k] = norm(line[j]); });
         const section = code(M.txt(r.section,64));
         M.assert(section && !/[\r\n]/.test(section), '缺少唯一的教学班号');
+        indexes.set(section, indexes.has(section) ? 0 : i);
         if (r.year && !r.term) throw Error('只有学年，缺少学期');
         if (r.term) {
           const terms = T.termList(T.combinedTerm(r.year,r.term),db.profile);
@@ -151,7 +175,11 @@ const SeatRadar = (() => {
     }
     for (const key of invalidKeys) records.delete(key);
     const items = [...records.values()].map(row => ({...row, ...review(row,held)}));
-    return { items, confirmed: held.length, issues, outside, implicit, term };
+    const snapshot = { items, confirmed: held.length, issues, outside, implicit, term };
+    if (!mapping.custom && at === 0 && cols.every((k,i) => !k || k === T.header.get(A.key(rows[at][i])))) {
+      links.set(snapshot, new Map(items.map(x=>[x,indexes.get(x.section)])));
+    }
+    return snapshot;
   }
   function filter(snapshot, targets = '', query = '') {
     const order = new Map();
@@ -165,6 +193,6 @@ const SeatRadar = (() => {
       return keys.every(k => k.startsWith('-') && k.length > 1 ? !hay.includes(k.slice(1)) : hay.includes(k));
     }).sort((a,b) => group(a)-group(b) || rank(a)-rank(b) || b.left-a.left || a.section.localeCompare(b.section));
   }
-  return { template, scan, filter };
+  return { template, scan, filter, followRows, canFollow: snapshot => links.has(snapshot) };
 })();
 if (typeof module !== 'undefined') module.exports = SeatRadar;

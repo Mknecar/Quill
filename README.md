@@ -12,6 +12,18 @@
 
 你也可以拿它把课排一遍，看看还差多少学分、哪两门撞了、哪些平台根本不用投分。至于我那八门课的经历，大家看个乐子就行，别亲自复刻了。
 
+## 1.7.0 · 有人退课了，哪个班能补？
+
+[下载 Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Setup-x64.exe) · [便携版](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Portable-x64.zip) · [离线单页](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Offline.html) · [校验值](https://github.com/Mknecar/Quill/releases/download/v1.7.0/SHA256SUMS.txt)
+
+「只剩一个名额」已经够紧张了，没必要再跟几十行课表玩找不同。
+
+1. 先导入「已选课表」，再打开「学期选课 → 余量雷达」，读入可选课表。
+2. 给想上的班点「关注」，把最想去的班设为首选。再读一次表，就能看到哪个班从满员变成了有空位，哪些班换了老师或时段。
+3. Windows 版从教务读取原表后，可点「跟随教务页」另行确认。只在前台按偏好定位有余量、上课时间不冲突且选课按钮可用的班。验证码、选课和提交由你完成。
+
+**清单只在本次打开期间保留。** 规划页显示读取时的快照。跟随默认只看教务页上的变化。只有部分可识别的成电选课页面可按校规另选定时查询。看到空位不代表已选上。[跟随条件和常见问题](docs/quickstart.md#关注与跟随)
+
 ## 1.6.0 · 补选余量雷达
 
 终于等到一个空位，一看上课时间，和必修课撞了。现在可以先让 Quill 帮你看一眼。
@@ -64,9 +76,9 @@
 
 ## 先下哪个？
 
-用 Windows 电脑的同学，直接下 **[Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.6.0/Quill-1.6.0-Setup-x64.exe)**，双击「安装并打开」。安装包未签名。如果 Windows 拦截，保留系统保护，改用下面的免安装单页。想先试试就点「体验示例」，随便折腾，退出就清空。
+用 Windows 电脑的同学，直接下 **[Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Setup-x64.exe)**，双击「安装并打开」。安装包未签名。如果 Windows 拦截，保留系统保护，改用下面的免安装单页。想先试试就点「体验示例」，随便折腾，退出就清空。
 
-[全部下载和校验值](https://github.com/Mknecar/Quill/releases/latest) · [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.6.0/Quill-1.6.0-Offline.html) · [使用说明](docs/quickstart.md)
+[全部下载和校验值](https://github.com/Mknecar/Quill/releases/latest) · [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Offline.html) · [使用说明](docs/quickstart.md)
 
 ![用虚构学校演示，两个平台共用分数，另两个分别抽签和填志愿](docs/school.png)
 
@@ -89,9 +101,9 @@
 
 | 文件 | 怎么用 |
 | --- | --- |
-| `Quill-1.6.0-Setup-x64.exe` | Windows 10/11 x64。更新前建议备份，退出旧版后运行安装包。 |
-| `Quill-1.6.0-Portable-x64.zip` | 完整解压，双击 `Quill.exe`。和安装版共用当前 Windows 用户的规划。 |
-| `Quill-1.6.0-Offline.html` | 保存到固定位置，用新版 Edge 或 Chrome 打开。只支持手动导入，独立保存资料。 |
+| `Quill-1.7.0-Setup-x64.exe` | Windows 10/11 x64。更新前建议备份，退出旧版后运行安装包。 |
+| `Quill-1.7.0-Portable-x64.zip` | 完整解压，双击 `Quill.exe`。和安装版共用当前 Windows 用户的规划。 |
+| `Quill-1.7.0-Offline.html` | 保存到固定位置，用新版 Edge 或 Chrome 打开。只支持手动导入，独立保存资料。 |
 
 桌面版使用 .NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。无需开发工具或 API 密钥。安装包未做发布者代码签名，请核实下载来源和校验值。
 
@@ -104,7 +116,7 @@
 网页构建与单元测试需要 Node.js 22.15 或更新版本。所需前端组件已随源码保留并固定校验值。
 
 ```sh
-node --test tests/planner.test.cjs tests/schools.test.cjs
+node --test tests/planner.test.cjs tests/schools.test.cjs tests/radar.test.cjs tests/watch-link.test.cjs
 node scripts/bundle.cjs
 ```
 

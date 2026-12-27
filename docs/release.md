@@ -18,11 +18,26 @@ node scripts/bundle.cjs
 node tests/ui.cjs
 node tests/school-ui.cjs
 node tests/radar-ui.cjs
+node tests/watch-ui.cjs
+node tests/watch-browser.cjs
 ```
 
 页面测试在离线环境使用虚构数据。教务网址由浏览器测试路由返回本地合成表格。该测试不验证真实教务站点、认证方式、登录跳转或特定学生的选课资格。
 
 Windows 验证先以本机模拟表格测试隔离浏览环境、默认拒绝、逐站授权、页面切换和撤销，随后调用成品的 `--self-test`。程序在新的临时目录创建安装目标、测试快捷方式和 WebView2 测试用户环境，检查启动、升级、文件占用保护、卸载和无关文件保留。自检跳过实际用户卸载注册表和真实桌面。临时验证结果位于 `build/qa-*`，不应放进发行物。正常安装时会写入当前用户的卸载信息，卸载时只处理应用清单内文件和对应的快捷方式。
+
+### 余量雷达验收
+
+- 运行 `node --test tests/radar.test.cjs tests/watch-link.test.cjs` 核对冲突、人数、重复项和来源行号。浏览器用例覆盖四种宽度、关注顺序、再次读表、同源框架、授权撤销、错误页面、验证码、按钮范围和查询超时。
+- Windows 端在临时 WebView2 中拦截所有页面请求，用虚构表格分别检查前台定位、整行重绘、输入暂停、收起停止和跨页失效。定时测试关闭域名解析，测试中注入前后台状态，使用本地模拟页面和真实计时器，测量两次查询的间隔，并检查模拟 429 及 Retry-After。校方数据不参与测试。
+- 验收真实兼容性时，请在获授权且学校允许的范围内进行。测试没有覆盖真实高峰负载、全部教务系统或任何实际选退课。表格、登录态、原始截图与调试日志不得加入发行物。
+
+### 交互设计参考
+
+- [Coursicle](https://www.coursicle.com/blog/how-to-get-into-a-class-thats-full-during-class-registration-in-college/) 的班次放位提醒和 [SJTU Monitor](https://github.com/tombirdQAQ/sjtu-monitor) 的人数变化监测，启发了从满员到有位的独立提示和同班不重复响铃。
+- [Boise State Schedule Builder](https://www.boisestate.edu/registrar/schedule-builder/) 的偏好与固定班次、[UC San Diego Class Planner](https://classplanner.apps.ucsd.edu/) 的筛选及更新时间，启发了首选顺序、只看关注、两次读表的时间和冲突提示。
+
+这些产品用于比较交互，Quill 独立实现相关功能。没有引入其源代码、商标图形或在线服务。依赖与许可见[第三方说明](../THIRD_PARTY_NOTICES.md)。
 
 ## 版本更新
 

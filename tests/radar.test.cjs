@@ -29,6 +29,29 @@ test('雷达只核本学期正式课表，分开报告余量、撞课和待核�
 });
 
 const Radar = require('../web/radar');
+test('合并人数正确也不能掩盖其他列中的非整数或进制写法',()=>{
+  const db=database();
+  const data=[['课程序号','课程名称','已选/上限/剩余','已选人数','容量','剩余人数'],
+    ['W01.01','样例','1/12/11','1e0','12','11'],
+    ['W01.02','样例','1/12/11','1','0xc','11'],
+    ['W01.03','样例','1/12/11','1','12','11.0'],
+    ['W01.04','样例','1/12/11','1','12','+11']];
+  const snapshot=Radar.scan(data,T.detect(data),db,1);
+  a.deepEqual(snapshot.items.map(x=>x.section),['W01.04']);
+  a.equal(snapshot.issues.length,3);
+});
+test('混合语言的第二段时间不能被忽略，未识别的时段留待核对',()=>{
+  const db=database();
+  const data=[head,
+    ['C01.01','虚构课一','甲','周一 1-2 [1-8]；Wed 7-8 [1-8]','2/10/8','南'],
+    ['C02.01','虚构课二','乙','周一 1-2 [1-8]；Thu 9:30-11:00','2/10/8','南'],
+    ['C03.01','虚构课三','丙','Monday 1-2 [1-8];Wednesday 7-8 [1-8]','2/10/8','南'],
+    ['C04.01','虚构课四','丁','周一 1-2 [1-8]；TBA','2/10/8','南']];
+  const snap=Radar.scan(data,T.detect(data),db,db.profile.term);
+  a.deepEqual(snap.items.map(x=>x.state),['busy','check','busy','check']);
+  a.throws(()=>Radar.followRows(snap,[snap.items[0]]));
+  a.equal(Radar.followRows(snap,[snap.items[1]])[0].clear,false);
+});
 test('雷达按班号或课号精确筛选，空位优先但不把冲突推在可用项之前',()=>{
   const db=database(),snap=Radar.scan(rows,T.detect(rows),db,db.profile.term);
   const list=(targets,query='')=>Radar.filter(snap,targets,query).map(x=>x.section);

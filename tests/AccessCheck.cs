@@ -10,7 +10,7 @@ using Microsoft.Web.WebView2.Core;
 using System.Threading.Tasks;
 namespace Quill {
     // 仅构建时运行，使用合成域名。不会打开真实网站或真实桌面窗口。
-    internal static class AccessCheck {
+    internal static partial class AccessCheck {
         static int count;
         static string log;
         const string First="https://planner-a.example.edu/plan";
@@ -59,6 +59,7 @@ namespace Quill {
             int revision=gate.Revision;
             string result=await core.ExecuteScriptAsync(gate.Reader(Ui.Resource("reader.js"),core.Source));
             Check(result.Contains("MOCK11")&&!result.Contains("NO-ID")&&gate.Current(First,core.Source,revision),"实际 WebView2 读取脚本只返回课程列");
+            await CheckFollow(form,core,action,hide,gate);
             gate.Revoke();
             Check(!gate.Current(First,core.Source,revision)&&Blocked(()=>gate.Reader(Ui.Resource("reader.js"),First)),"撤销后不接受旧页面结果");
         }
@@ -68,7 +69,7 @@ namespace Quill {
             using(var form=new School(Path.Combine(dir,"local"),First,gate,s=>{},()=>{},()=>{})){
                 var handle=form.Handle;Exception failure=null;
                 form.BeginInvoke((Action)async delegate {
-                    try {await CheckView(form,gate);}
+                    try {await CheckView(form,gate);form.Hide();await CheckQuery(dir);}
                     catch(Exception e){failure=e;}
                     finally{Application.ExitThread();}
                 });
