@@ -5,7 +5,8 @@ $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 $build=Join-Path $project 'build'
 $dist=Join-Path $project 'dist'
-$version='1.7.0'
+$version=(Get-Content -LiteralPath (Join-Path $project 'package.json') -Raw|ConvertFrom-Json).version
+if($version -notmatch '^\d+\.\d+\.\d+$'){throw '请使用数字版本号'}
 $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
 function Invoke-Compiler([string[]]$Parameters){

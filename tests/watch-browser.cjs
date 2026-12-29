@@ -389,3 +389,183 @@ test('同余量回包可由 tbody、行替换和人数同值重写确认，表�
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);
 });
+
+const gridNames = ['no','course.name','course.credits','teachers','campus.name','electCourseRemark'];
+const gridTarget = target('ZTEST.01', '样例研讨课', { teacher:'示例讲师', campus:'示例校区', time:'第1-8周 星期一1-2节' });
+const gridBinding = {id:'b'.repeat(32),sheet:0};
+function nativeGrid() {
+  const first = gridNames.map(n => '<th><div><input name="electableLesson.'+n+'" type=text></div></th>').join('');
+  const columns = ['课程序号','课程名称','学分','教师','校区','备注','考试日期','大纲','已选/上限/剩余','课程安排','操作'];
+  const cells = [gridTarget.section,gridTarget.name,'2',gridTarget.teacher,gridTarget.campus,'','','','24/24/0',gridTarget.time,enroll];
+  return '<span>已选课程</span><div class="electTabPanel"><div class="electTabsBar">'+
+    '<div class="electTab electTabSelected">可选课程</div><div class="electTab">已选课程</div></div>'+
+    '<div class="electTabContent"><form id="electableLessonListForm" method="post" action="/eams/index.action">'+
+    '<div class="grid"><table class="gridtable" id="electableLessonList"><thead><tr>'+first+'<th colspan=5></th></tr>'+
+    row(columns,'th')+'</thead><tbody>'+row(cells)+'</tbody></table></div></form></div>'+
+    '<div class="electTabContent" hidden><table id="electedLessonList"></table></div></div>';
+}
+async function gridFixture(t) {
+  const result = await pageFor(t,new Map([[eamsPage,nativeGrid()]]));
+  const {page,run} = result;
+  await page.clock.install();
+  const reader = fs.readFileSync(path.join(__dirname,'../native/read.js'),'utf8')
+    .replace(/\/\*ORIGIN\*\/\s*''/,()=>JSON.stringify(eams))
+    .replace(/\/\*BATCH\*\/\s*''/,()=>JSON.stringify(gridBinding.id))
+    .replace(/\/\*HEADERS\*\/\s*\[\]/,()=>JSON.stringify([...header]));
+  await page.evaluate(()=>{
+    window.keys=[];window.formReads=0;window.formWrites=0;
+    const no=document.querySelector('thead input');
+    no.value='ZTEST';
+    for(const type of ['keydown','keypress','keyup'])document.addEventListener(type,e=>{
+      window.keys.push([e.type,e.target.name,e.key,e.which,e.keyCode]);
+      if(e.type==='keyup'&&e.target===no&&e.key==='Enter')window.queryClicks++;
+    });
+    for(const field of document.querySelectorAll('thead input')){
+      const value=field.value;
+      Object.defineProperty(field,'value',{get(){window.formReads++;return value},set(){window.formWrites++}});
+    }
+  });
+  const data=await page.evaluate(reader);
+  assert.equal(data.length,1);
+  assert.equal(data[0].length,2);
+  assert.ok(data[0][1].includes('24/24/0'));
+  return {...result,readGrid:()=>page.evaluate(reader),exec:(mode,params={})=>run(mode,[gridTarget],{binding:gridBinding,managed:true,...params})};
+}
+
+test('原生双行表头按原筛选刷新，慢重绘不报告旧位，不重发或触及输入值',async t=>{
+  const {exec,page,errors,blocked}=await gridFixture(t);
+  assert.deepEqual(await exec('scan'),answer('ok',[item(0,0)]));
+  assert.deepEqual(await exec('refresh'),answer('queried'));
+  assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BODY');
+  await page.clock.runFor(15900);
+  assert.deepEqual(await exec('scan'),answer('pending'));
+  assert.deepEqual(await exec('refresh'),answer('pending'));
+  await page.locator('#electableLessonList tbody').evaluate(el=>{
+    const copy=el.cloneNode(true);copy.rows[0].cells[8].textContent='23/24/1';el.replaceWith(copy);
+  });
+  assert.deepEqual(await exec('scan'),answer('pending'));
+  await page.clock.runFor(600);
+  assert.deepEqual(await exec('scan'),answer('ok',[item(0,1)]));
+  assert.deepEqual(await exec('locate',{index:0,left:1}),answer('located',[item(0,1)]));
+  assert.deepEqual(await page.evaluate(()=>[window.keys,window.formReads,window.formWrites,window.queryClicks,window.enrollClicks,window.formSubmits]),
+    [[['keyup','electableLesson.no','Enter',13,13]],0,0,1,0,0]);
+  assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+});
+
+test('内页切到已选时不看旧可选表，切回来只认原表，换表必须重读',async t=>{
+  const {exec,page}=await gridFixture(t);
+  const tab=which=>page.evaluate(i=>{
+    document.querySelectorAll('.electTab').forEach((e,n)=>e.classList.toggle('electTabSelected',n===i));
+    document.querySelectorAll('.electTabContent').forEach((e,n)=>e.hidden=n!==i);
+  },which);
+  await tab(1);assert.deepEqual(await exec('scan'),answer('inactive'));
+  assert.deepEqual(await exec('refresh'),answer('inactive'));
+  await page.evaluate(()=>document.querySelector('.electTabContent').hidden=false);
+  assert.deepEqual(await exec('scan'),answer('inactive'));
+  await tab(0);assert.deepEqual(await exec('scan'),answer('ok',[item(0,0)]));
+  await page.locator('#electableLessonList').evaluate(el=>el.replaceWith(el.cloneNode(true)));
+  assert.deepEqual(await exec('scan'),answer('sourceChanged'));
+  assert.equal(await page.evaluate(()=>window.queryClicks+window.formSubmits+window.enrollClicks),0);
+});
+
+test('双行表头遇到提交、重名、身份列、异站、验证码或未绑定来源时拒绝代查',async t=>{
+  const {exec,run,page}=await gridFixture(t);
+  assert.deepEqual(await run('refresh',[gridTarget]),answer('unsupported'));
+  for(const arg of ['inline','name','sensitive','duplicate','submit','badUrl','overlay','focused','captcha','labels']){
+    await page.evaluate(k=>{
+      const no=document.querySelector('thead input'),form=no.form;
+      const set=(el,name,val)=>{const old=el.getAttribute(name);el.setAttribute(name,val);window.restore=()=>old===null?el.removeAttribute(name):el.setAttribute(name,old)};
+      const add=html=>{form.insertAdjacentHTML('beforeend',html);window.restore=()=>form.lastElementChild.remove()};
+      if(k==='inline')set(no,'onkeyup','window.enrollClicks++');
+      if(k==='name')set(no,'name','other');
+      if(k==='sensitive')set(no,'aria-label','身份信息');
+      if(k==='duplicate')add('<input name="electableLesson.no">');
+      if(k==='submit')add('<button type=submit>查询</button>');
+      if(k==='badUrl')set(form,'action','https://other.example.edu/index.action');
+      if(k==='overlay')add('<div role=dialog>确认</div>');
+      if(k==='focused'){no.focus();window.restore=()=>no.blur()}
+      if(k==='captcha')add('<input name=captchaCode>');
+      if(k==='labels')add('<label>验证码<input type=text></label>');
+    },arg);
+    assert.ok(['interacting','unsupported'].includes((await exec('refresh')).state),arg);
+    await page.evaluate(()=>window.restore());
+  }
+  assert.equal(await page.evaluate(()=>window.keys.length+window.formSubmits+window.enrollClicks),0);
+});
+
+test('查询在途时离页、改条件或验证码均不能触发恢复查询',async t=>{
+  const {page,exec}=await gridFixture(t);
+  assert.equal((await exec('refresh')).state,'queried');
+  await page.clock.runFor(6000);
+  await page.evaluate(()=>document.body.insertAdjacentHTML('beforeend','<dialog open>请验证</dialog>'));
+  assert.equal((await exec('retry')).state,'interacting');
+  await page.evaluate(()=>{document.querySelector('dialog').remove();document.querySelector('thead input').dispatchEvent(new Event('input',{bubbles:true}));});
+  assert.equal((await exec('retry')).state,'sourceChanged');
+  assert.equal(await page.evaluate(()=>window.queryClicks),1);
+  await exec('clear');
+});
+
+test('识别学校明确的等待时长；冷却后仍要等新表，旧余量不能触发定位',async t=>{
+  const {page,exec}=await gridFixture(t);
+  assert.equal((await exec('refresh')).state,'queried');
+  await page.evaluate(()=>document.body.insertAdjacentHTML('beforeend','<p role=alert>查询过于频繁，请等待 1 分钟 3 秒后重试。</p>'));
+  const limit=await exec('scan');assert.equal(limit.state,'limit');assert.equal(limit.seconds,63);
+  await page.clock.runFor(63500);
+  await page.locator('[role=alert]').evaluate(n=>n.remove());
+  assert.equal((await exec('retry')).state,'queried');
+  assert.equal((await exec('locate',{index:0,left:1})).state,'pending');
+  await page.locator('#electableLessonList tbody td').nth(8).evaluate(n=>n.textContent='23/24/1');
+  assert.equal((await exec('scan')).state,'pending');
+  await page.clock.runFor(600);assert.deepEqual(await exec('scan'),answer('ok',[item(0,1)]));
+  assert.equal(await page.evaluate(()=>window.queryClicks),2);
+});
+
+test('读表时已选页仍残留可选表，不能把旧余量导入新批次',async t=>{
+  const {page,readGrid}=await gridFixture(t);
+  await page.evaluate(()=>document.querySelectorAll('.electTab').forEach((e,i)=>e.classList.toggle('electTabSelected',i===1)));
+  assert.deepEqual(await readGrid(),[]);
+  await page.evaluate(()=>document.querySelectorAll('.electTab').forEach((e,i)=>e.classList.toggle('electTabSelected',i===0)));
+  assert.equal((await readGrid()).length,1);
+  await page.locator('.electTabContent').first().evaluate(e=>e.setAttribute('aria-hidden','true'));
+  assert.deepEqual(await readGrid(),[]);
+});
+
+test('同一表单内完成验证码后可继续等候，不能将验证码输入误认成改筛选条件',async t=>{
+  const {page,exec}=await gridFixture(t);
+  assert.equal((await exec('refresh')).state,'queried');
+  await page.clock.runFor(7200);
+  await page.evaluate(()=>{
+    const form=document.querySelector('form');
+    const label=document.createElement('label');
+    label.innerHTML='验证码<input name=verifyCode>';
+    form.appendChild(label);label.querySelector('input').focus();
+    label.querySelector('input').dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  assert.equal((await exec('hold')).state,'interacting');
+  assert.equal((await exec('retry')).state,'interacting');
+  await page.locator('label').evaluate(l=>l.remove());
+  assert.equal((await exec('hold')).state,'held');
+  assert.equal((await exec('retry')).state,'queried');
+  assert.deepEqual(await page.evaluate(()=>[queryClicks,formReads,formWrites,formSubmits,enrollClicks]),[2,0,0,0,0]);
+});
+
+test('限流等待阶段不变更授权来源，替换原控件后停止，不得在新控件重试',async t=>{
+  const {page,exec}=await gridFixture(t);
+  assert.equal((await exec('refresh')).state,'queried');
+  assert.equal((await exec('hold')).state,'held');
+  await page.clock.runFor(8000);
+  await page.locator('thead input').first().evaluate(el=>el.replaceWith(el.cloneNode()));
+  assert.equal((await exec('retry')).state,'sourceChanged');
+  assert.equal(await page.evaluate(()=>queryClicks),1);
+});
+
+test('在等待重绘期间切至已选页，长时间返回后不以旧表定位或补发请求',async t=>{
+  const {page,exec}=await gridFixture(t);
+  assert.equal((await exec('refresh')).state,'queried');
+  await page.evaluate(()=>document.querySelectorAll('.electTab').forEach((e,i)=>e.classList.toggle('electTabSelected',i===1)));
+  assert.equal((await exec('scan')).state,'inactive');
+  await page.clock.runFor(49000);
+  await page.evaluate(()=>document.querySelectorAll('.electTab').forEach((e,i)=>e.classList.toggle('electTabSelected',i===0)));
+  assert.equal((await exec('scan')).state,'unavailable');
+  assert.deepEqual(await page.evaluate(()=>[queryClicks,formReads,formWrites,formSubmits,enrollClicks]),[1,0,0,0,0]);
+});

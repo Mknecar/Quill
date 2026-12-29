@@ -56,6 +56,27 @@ namespace Quill {
             Must(WatchPolicy.QuerySupported("https://eams.uestc.edu.cn/eams/stdElectCourse!defaultPage.action"),"支持的选课页校验");
             foreach(var addr in new[]{"https://eams.uestc.edu.cn.example.org/eams/stdElectCourse.action","https://eams.uestc.edu.cn/eams/publicSearch.action","https://campus.example.edu/courses","https://eams.uestc.edu.cn/eams/stdElectCourse!drop.action","https://eams.uestc.edu.cn:444/eams/stdElectCourse.action"})
                 Must(!WatchPolicy.QuerySupported(addr),"未知或非选课入口不触发查询");
+            var server=new DateTimeOffset(2030,2,1,12,0,0,TimeSpan.Zero);
+            Must(WatchPolicy.RetrySeconds("7",null,server)==7,"短等待时间按秒处理");
+            Must(WatchPolicy.RetrySeconds("0",null,server)==0&&WatchPolicy.RetrySeconds("unknown",null,server)==-1,
+                "零秒与未指定等待时间分开处理");
+            Must(WatchPolicy.RetrySeconds("999999999999999999999",null,server)==Int32.MaxValue,"超大时长不回绕");
+            var resume=server.AddSeconds(93).ToString("r");
+            Must(WatchPolicy.RetrySeconds(resume,server.ToString("r"),server.AddHours(2))==93&&
+                 WatchPolicy.RetrySeconds(resume,server.ToString("r"),server.AddHours(-2))==93,"服务器时钟优先");
+            Must(WatchPolicy.ListRead("https://eams.uestc.edu.cn/eams/stdElectCourse!data.action?filter=x","GET"),"支持校方列表 GET");
+            foreach(string path in new[]{"!drop","!enroll","!submit","!delete","!queryOther","!defaultPage"})
+                Must(!WatchPolicy.ListRead("https://eams.uestc.edu.cn/eams/stdElectCourse"+path+".action","GET"),"非名单查询不自动恢复");
+            Must(!WatchPolicy.ListRead("https://eams.uestc.edu.cn/eams/stdElectCourse!query.action","POST")&&
+                !WatchPolicy.ListRead("https://eams.uestc.edu.cn.example.org/eams/stdElectCourse!data.action","GET"),"未知来源或写请求不能重试");
+            var bell=new WatchBell();
+            Must(bell.OnReading(1,new[]{open},0)&&!bell.OnReading(1,new[]{open},40000),"同班持续有余量只提示一次");
+            bell.OnReading(-1,new WatchReading[0],42000);
+            Must(!bell.OnReading(1,new[]{open},44000),"班次短暂不显示不算重新放位");
+            open.left=0;bell.OnReading(-1,new[]{open},45000);open.left=1;
+            Must(bell.OnReading(1,new[]{open},46000),"确认满员后再放位可以提示");
+            open.left=0;bell.OnReading(-1,new[]{open},47000);open.left=1;
+            Must(!bell.OnReading(1,new[]{open},48000)&&!bell.OnReading(1,new[]{open},90000),"连续抖动不会补发提示音");
             Must(WatchPolicy.Due(5100,100,5)&&!WatchPolicy.Due(5099,100,5)&&!WatchPolicy.Due(10,0,0)&&!WatchPolicy.Due(10000,9999,1),"按单调时钟限速，非法档位不触发");
         }
         [STAThread]static int Main(){

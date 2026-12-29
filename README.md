@@ -8,9 +8,9 @@
 
 所以我写了 Quill。选课前先把想上的班排一遍，看看还差哪些学分、哪两门课撞了。如果非得上某个老师的课，手里的 100 分该怎么分？换个班，能不能把周五下午空出来？这些都可以先在 Quill 里试。
 
-[**下载 Windows 安装包**](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Setup-x64.exe)　·　[**先试试免安装单页**](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Offline.html)　·　[便携版](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Portable-x64.zip)　·　[使用说明](docs/quickstart.md)
+[**下载 Windows 安装包**](https://github.com/Mknecar/Quill/releases/download/v1.7.1/Quill-1.7.1-Setup-x64.exe)　·　[**先试试免安装单页**](https://github.com/Mknecar/Quill/releases/download/v1.7.1/Quill-1.7.1-Offline.html)　·　[便携版](https://github.com/Mknecar/Quill/releases/download/v1.7.1/Quill-1.7.1-Portable-x64.zip)　·　[使用说明](docs/quickstart.md)
 
-第一次打开，点 **「体验示例」** 就能试，不用先登录教务系统。示例课表和老师都是虚构的，退出示例就清空。安装包未签名，下载前请核对[发行页和校验值](https://github.com/Mknecar/Quill/releases/tag/v1.7.0)。如果 Windows 拦截，保留系统保护，先用免安装单页。
+第一次打开，点 **「体验示例」** 就能试，不用先登录教务系统。示例课表和老师都是虚构的，退出示例就清空。安装包未签名，下载前请核对[发行页和校验值](https://github.com/Mknecar/Quill/releases/tag/v1.7.1)。如果 Windows 拦截，保留系统保护，先用免安装单页。
 
 ![Quill 示例模式下的学期选课页，左边选班，右边查看本期课表、学分和毕业进度](docs/example.png)
 
@@ -39,11 +39,11 @@
 
 ## 等等，我最想上的 04 班刚刚有位了？
 
-假设你最想上周五的 04 班，周三的 01 班也行。以前每读一次表，都得从几十行里把这两个班重新找出来。**1.7.0 可以直接关注班次了。**
+假设你最想上周五的 04 班，周三的 01 班也行。以前每读一次表，都得从几十行里把这两个班重新找出来。**现在可以直接关注班次了。**
 
 给这两个班点「关注」，把 04 班「设首选」。下次在同一学校、学期和来源下重新读表，04 班从 20 人满员变成了 19 人，就能看到 **「新放位 · 0 → 1」**。如果老师或上课时间变了，会提醒你核对。显示「未在本表」，只说明这次没读到这个班。
 
-用 Windows 版从教务读取原表后，还可以点 **「跟随教务页」**。核对网址、班号和顺序，另行确认后，把教务窗口留在前台。Quill 会优先定位有余量、上课不冲突且选课按钮可用的班。怕自己看漏，还可以勾选「可定位时响一声」。
+用 Windows 版从教务读取原表后，还可以点 **「跟随教务页」**。核对网址、班号和顺序，另行确认后，把教务窗口留在前台。Quill 会优先定位有余量、上课不冲突且选课按钮可用的班。怕自己看漏，可以勾选「提示音」。默认静音，同一个班一直有位只响一次，表格反复重画也不会催你。
 
 **看到绿框，先核对班号，再亲自选课、填验证码、提交。** 最后去学校的已选列表看一眼，确认自己真的选上了。
 
@@ -52,7 +52,9 @@
 
 - 单页版、文件导入和粘贴表格都靠你重新读表，比较两次结果。每组最多关注 20 个班。清单只在本次打开期间有效，刷新应用、退出或撤销授权会清空，不写入备份。
 - Windows 版默认只看当前教务页上已经显示的变化。只有部分能识别的成电选课页提供定时查询选项，先确认学校允许再开启。不会跨页搜课，也不会替你改筛选条件。
-- 转到别的窗口、输入或处理验证码时会暂停。收起、最小化或换页后会停止跟随，需要重新开启。页面过期、限流或报错时，按学校提示处理。
+- 遇到成电双行表头，先在学校页面筛出想看的班，再读表。定时查询会沿用你的筛选条件。学校还没返回新人数时，Quill 会等新表，旧余量不会被当成新消息。
+- 输入验证码或转到别的窗口时暂停。切到「已选课程」时不会拿旧表报喜，切回原表再核对。最小化、收起或换网址会停止跟随。
+- 学校要求等一会儿？已开启定时查询且能确认是只读名单时，Quill 会显示倒计时，等限制解除再核对。登录过期、表格换了或无法确认请求用途时会停止，按学校提示处理后重新读表。具体情况见[余量雷达使用说明](docs/quickstart.md#关注与跟随)。
 
 [关注与跟随的条件和常见问题](docs/quickstart.md#关注与跟随) · [授权与隐私](SECURITY.md)
 
@@ -110,9 +112,9 @@
 
 | 版本 | 适合谁 |
 | --- | --- |
-| [Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Setup-x64.exe) | 经常用 Windows 10/11 x64 的同学。安装时可以分别选程序和数据的位置。 |
-| [Windows 便携版](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Portable-x64.zip) | 想解压就用的同学。完整解压后打开 `Quill.exe`，和安装版共用当前 Windows 用户的规划。 |
-| [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.7.0/Quill-1.7.0-Offline.html) | 想先试用、手动导表的同学。把 HTML 存在固定位置，用新版 Edge 或 Chrome 打开。资料按浏览器和文件位置独立保存。 |
+| [Windows 安装包](https://github.com/Mknecar/Quill/releases/download/v1.7.1/Quill-1.7.1-Setup-x64.exe) | 经常用 Windows 10/11 x64 的同学。安装时可以分别选程序和数据的位置。 |
+| [Windows 便携版](https://github.com/Mknecar/Quill/releases/download/v1.7.1/Quill-1.7.1-Portable-x64.zip) | 想解压就用的同学。完整解压后打开 `Quill.exe`，和安装版共用当前 Windows 用户的规划。 |
+| [免安装单页](https://github.com/Mknecar/Quill/releases/download/v1.7.1/Quill-1.7.1-Offline.html) | 想先试用、手动导表的同学。把 HTML 存在固定位置，用新版 Edge 或 Chrome 打开。资料按浏览器和文件位置独立保存。 |
 
 如果只想用自己的表格，单页版就够了。它可以手动导表，不能直接读取教务网页。
 
@@ -131,7 +133,7 @@
 
 1.4 起可以分别指定程序目录和数据目录。要迁移时请使用本机磁盘上两个互不包含的空文件夹。旧资料会保留，实际位置可以在「本机资料」里查看。[迁移说明](docs/quickstart.md#更换目录)
 
-[最新发行版](https://github.com/Mknecar/Quill/releases/latest) · [1.7.0 校验值](https://github.com/Mknecar/Quill/releases/download/v1.7.0/SHA256SUMS.txt) · [历次更新](https://github.com/Mknecar/Quill/releases)
+[最新发行版](https://github.com/Mknecar/Quill/releases/latest) · [1.7.1 校验值](https://github.com/Mknecar/Quill/releases/download/v1.7.1/SHA256SUMS.txt) · [历次更新](https://github.com/Mknecar/Quill/releases)
 
 </details>
 

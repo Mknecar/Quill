@@ -69,7 +69,7 @@ namespace Quill {
             using(var form=new School(Path.Combine(dir,"local"),First,gate,s=>{},()=>{},()=>{})){
                 var handle=form.Handle;Exception failure=null;
                 form.BeginInvoke((Action)async delegate {
-                    try {await CheckView(form,gate);form.Hide();await CheckQuery(dir);}
+                    try {await CheckView(form,gate);form.Hide();await CheckQuery(dir);await CheckGridRecovery(dir);}
                     catch(Exception e){failure=e;}
                     finally{Application.ExitThread();}
                 });

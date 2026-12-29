@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text;
@@ -19,6 +20,7 @@ namespace Quill {
     internal sealed class WatchReply {
         public string state {get;set;}
         public bool markLost {get;set;}
+        public int? seconds {get;set;}
         public WatchReading[] items {get;set;}
     }
     internal sealed class WatchList {
@@ -40,7 +42,39 @@ namespace Quill {
             return best;
         }
     }
+    // 重绘、未出现在当前页和备选切换都不算重新放位。只有确认满班才重新允许同班提醒。
+    internal sealed class WatchBell {
+        readonly HashSet<int> announced=new HashSet<int>();
+        long last=-30000;
+        internal bool OnReading(int best,WatchReading[] rows,long now){
+            foreach(var item in rows)if(item.left<=0)announced.Remove(item.index.Value);
+            if(best<0||!announced.Add(best)||now-last<30000)return false;
+            last=now;
+            return true;
+        }
+    }
     internal static class WatchPolicy {
+        internal static bool ListRead(string address,string method){
+            Uri u;
+            return method=="GET"&&Uri.TryCreate(address,UriKind.Absolute,out u)&&u.Scheme=="https"&&
+                u.IsDefaultPort&&u.UserInfo==""&&u.Host=="eams.uestc.edu.cn"&&
+                Regex.IsMatch(u.AbsolutePath,@"\A/eams/(?:stdElectCourse|stdElect|electCourse)!(?:query|search|data|electableLessonList)\.action\z");
+        }
+        static bool HttpDate(string text,out DateTimeOffset value){
+            return DateTimeOffset.TryParseExact(text,new[]{"r","dddd, dd-MMM-yy HH':'mm':'ss 'GMT'","ddd MMM d HH':'mm':'ss yyyy"},
+                CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal|DateTimeStyles.AllowWhiteSpaces,out value);
+        }
+        internal static int RetrySeconds(string raw,string serverDate,DateTimeOffset now){
+            if(String.IsNullOrWhiteSpace(raw))return -1;
+            raw=raw.Trim();
+            int seconds;
+            if(Regex.IsMatch(raw,@"\A[0-9]+\z"))
+                return Int32.TryParse(raw,NumberStyles.None,CultureInfo.InvariantCulture,out seconds)?seconds:Int32.MaxValue;
+            DateTimeOffset next,origin;
+            if(!HttpDate(raw,out next))return -1;
+            if(!HttpDate(serverDate,out origin))origin=now;
+            return (int)Math.Min(Int32.MaxValue,Math.Max(0,Math.Ceiling((next-origin).TotalSeconds)));
+        }
         internal static bool QuerySupported(string address){
             Uri u;
             return Uri.TryCreate(address,UriKind.Absolute,out u)&&u.Scheme=="https"&&u.IsDefaultPort&&

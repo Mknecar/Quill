@@ -3,6 +3,8 @@
 param([switch]$Browser,[switch]$WebOnly,[string]$SdkPackage)
 $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
+$version=(Get-Content -LiteralPath (Join-Path $project 'package.json') -Raw|ConvertFrom-Json).version
+if($version -notmatch '^\d+\.\d+\.\d+$'){throw '请使用数字版本号'}
 $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
 Push-Location -LiteralPath $project
@@ -14,13 +16,13 @@ try{
     [IO.Directory]::CreateDirectory($testPath)|Out-Null
     $env:TEMP=$env:TMP=$testPath
     if($Browser){
-        node tests/ui.cjs dist/Quill-1.7.0-Offline.html
+        node tests/ui.cjs "dist/Quill-$version-Offline.html"
         if($LASTEXITCODE){throw '浏览器交互测试失败'}
-        node tests/school-ui.cjs dist/Quill-1.7.0-Offline.html
+        node tests/school-ui.cjs "dist/Quill-$version-Offline.html"
         if($LASTEXITCODE){throw '跨校导入与规则界面测试失败'}
-        node tests/radar-ui.cjs dist/Quill-1.7.0-Offline.html
+        node tests/radar-ui.cjs "dist/Quill-$version-Offline.html"
         if($LASTEXITCODE){throw '雷达交互测试失败'}
-        node tests/watch-ui.cjs dist/Quill-1.7.0-Offline.html
+        node tests/watch-ui.cjs "dist/Quill-$version-Offline.html"
         if($LASTEXITCODE){throw '关注班次界面测试失败'}
         node tests/watch-browser.cjs
         if($LASTEXITCODE){throw '教务页跟随测试失败'}
@@ -38,7 +40,7 @@ try{
         & $watchCheck
         if($LASTEXITCODE){throw '关注列表核对失败'}
         & "$PSScriptRoot/check-access.ps1" -TestPath $testPath
-        $setup=Join-Path $project 'dist/Quill-1.7.0-Setup-x64.exe'
+        $setup=Join-Path $project "dist/Quill-$version-Setup-x64.exe"
         $proc=Start-Process -FilePath $setup -ArgumentList '--self-test' -WorkingDirectory (Split-Path $setup) -WindowStyle Hidden -PassThru
         if(!$proc.WaitForExit(85000)){throw '安装包自检超时'}
         if($proc.ExitCode -ne 0){throw "安装包自检未通过，代码 $($proc.ExitCode)。详见 $testPath"}

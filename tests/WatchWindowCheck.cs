@@ -1,3 +1,6 @@
+#if !QUILL_SILENT_TEST
+#error 请使用静音测试配置运行跟随测试
+#endif
 using System;
 using System.Linq;
 using System.IO;
@@ -42,13 +45,15 @@ namespace Quill {
             lastScan=-2000;
             await WatchTick();
         }
-        internal void CheckPeriodic(WatchList list){
+        internal void CheckPeriodic(WatchList list,bool sound=false){
             CheckForeground(true);
             Show();
-            StartWatch(list,5,false,browser.CoreWebView2.Source);
+            StartWatch(list,5,sound,browser.CoreWebView2.Source);
         }
         internal string WatchNote{get{return tracking==null?tip.Text:watchStatus.Text+"  ·  "+String.Join(" ",watchMeter.Text.Split('·').Take(2));}}
-        internal bool CoolingDown{get{return retryAt>DateTime.UtcNow.AddSeconds(65);}}
+        internal bool Holding{get{return recovering;}}
+        internal long WaitMs{get{return Remaining;}}
+        internal bool CoolingDown{get{return Remaining>65000;}}
         internal string Following{get{return tracking==null?"":watchStatus.Text;}}
         internal bool Attached{get{return tracking!=null&&watchBar.Visible;}}
     }
@@ -108,6 +113,93 @@ namespace Quill {
                 Check(await core.ExecuteScriptAsync("runs.length===2&&runs[0]-begin>=4999&&runs[1]-runs[0]>=4999")=="true","前台真实时钟不提前查询且不并发 [次数,首次毫秒,间隔毫秒] "+times);
                 Check(opened&&await core.ExecuteScriptAsync("window.actions")=="0","真实计时器收到异步放位后定位，全程没有点选课");
                 Check(limits==1&&!form.Attached&&form.CoolingDown,"模拟 429 使本轮停止并遵循 Retry-After");
+                form.End();
+            }
+        }
+        // 在隔离 WebView2 中走完整计时器和网络响应路径。没有任何连接学校服务器的请求。
+        static async Task CheckGridRecovery(string dir){
+            const string address="https://eams.uestc.edu.cn/eams/stdElectCourse!defaultPage.action";
+            const string html=@"<!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+              <div class=electTabPanel><div class=electTabsBar>
+              <div class='electTab electTabSelected'>可选课程</div><div class=electTab>已选课程</div></div>
+              <div class=electTabContent><form id=electableLessonListForm method=post action='/eams/index.action'>
+              <div class=grid><table class=gridtable id=electableLessonList><thead>
+              <tr><th><input name=electableLesson.no value='ZTEST'></th><th><input name=electableLesson.course.name></th>
+              <th><input name=electableLesson.course.credits></th><th><input name=electableLesson.teachers></th>
+              <th><input name=electableLesson.campus.name></th><th><input name=electableLesson.electCourseRemark></th><th colspan=5></th></tr>
+              <tr><th>课程序号</th><th>课程名称</th><th>学分</th><th>教师</th><th>校区</th><th>备注</th>
+              <th>考试日期</th><th>大纲</th><th>已选/上限/剩余</th><th>课程安排</th><th>操作</th></tr></thead>
+              <tbody><tr><td>ZTEST.01</td><td>样例研讨课</td><td>2</td><td>示例讲师</td><td>示例校区</td><td></td><td></td><td></td>
+              <td id=n>24/24/0</td><td>第1-8周 星期一1-2节</td><td><button type=button>选课</button></td></tr></tbody>
+              </table></div></form></div></div><script>
+              window.runs=[];window.actions=0;
+              document.addEventListener('click',()=>actions++);
+              document.addEventListener('submit',e=>{e.preventDefault();actions++});
+              document.querySelector('thead input').addEventListener('keyup',async e=>{
+                if(e.key!=='Enter'||e.target.value!=='ZTEST'){actions++;return}
+                runs.push(performance.now());
+                const reply=await fetch('/eams/stdElectCourse!data.action?round='+runs.length);
+                if(reply.ok) document.getElementById('n').innerText=await reply.text();
+              });</script>";
+            var permission=new SchoolAccess();permission.Grant(address,true);
+            using(var form=new School(Path.Combine(dir,"isolated-grid"),address,permission,s=>{},()=>{},()=>{})){
+                form.Opacity=0;form.ShowInTaskbar=false;
+                var view=form.Controls.OfType<WebView2>().Single();
+                view.CreationProperties.AdditionalBrowserArguments="--disable-background-networking --no-proxy-server --host-resolver-rules=\"MAP * ~NOTFOUND\"";
+                var handle=view.Handle;
+                await view.EnsureCoreWebView2Async(null);
+                var core=view.CoreWebView2;
+                core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+                int runs=0,other=0;
+                core.WebResourceRequested+=delegate(object sender,CoreWebView2WebResourceRequestedEventArgs e){
+                    bool open=e.Request.Uri==address, list=e.Request.Method=="GET"&&
+                        e.Request.Uri==permission.ReadOrigin+"/eams/stdElectCourse!data.action?round="+(runs+1);
+                    if(list)runs++;
+                    if(!list&&!open)other++;
+                    int code=open?200:!list?403:runs==1?429:runs==2?500:runs==3?200:503;
+                    string headers="Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store";
+                    if(code==429)headers+="\r\nRetry-After: 7";
+                    if(code==503)headers+="\r\nRetry-After: 70";
+                    e.Response=core.Environment.CreateWebResourceResponse(
+                        new MemoryStream(Encoding.UTF8.GetBytes(open?html:code==200?"23/24/1":"")),
+                        code,code==200?"OK":"Test error",headers);
+                };
+                var read=form.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<Button>().Single(b=>b.Text=="读取本页");
+                form.Show();
+                for(int i=0;i<120&&!read.Enabled;i++)await Task.Delay(40);
+                Check(read.Enabled&&core.Source==address,"隔离双行表头加载完成");
+                read.PerformClick();
+                for(int i=0;i<100&&form.Visible;i++)await Task.Delay(30);
+                Check(!form.Visible&&form.ReadId.Length==32,"双行表头读取出可跟随批次");
+                var picks=form.CheckList("{\"id\":\""+form.ReadId+"\",\"sheet\":0,\"choices\":[{\"row\":1,\"clear\":true}]}");
+                form.CheckPeriodic(picks,true);
+                for(int i=0;i<100&&form.Attached&&!form.Holding;i++)await Task.Delay(90);
+                Check(form.Holding&&runs==1&&form.WaitMs>5800,"只读名单 429 保留原班次并采用服务器的 7 秒期限 "+form.WatchNote);
+                await core.ExecuteScriptAsync("let code=document.createElement('input');code.name='captcha';document.body.append(code);code.focus()");
+                await Task.Delay(7650);
+                Check(form.Holding&&runs==1&&form.SimulatedChimes==0&&await core.ExecuteScriptAsync("document.activeElement===code")=="true",
+                    "超过限流时间仍保护正在输入的验证码，不查询、不响铃");
+                form.CheckForeground(false);
+                await core.ExecuteScriptAsync("code.remove()");
+                await Task.Delay(1000);
+                Check(form.Holding&&runs==1,"离开前台不恢复查询");
+                form.CheckForeground(true);
+                for(int i=0;i<50&&form.Attached&&(!form.Holding||runs<2);i++)await Task.Delay(90);
+                Check(form.Holding&&runs==2&&form.WaitMs>3500,"回前台恢复后遇到只读 500，进入退避 "+form.WatchNote);
+                for(int i=0;i<105&&form.Attached&&!form.Following.Contains("已定位 ZTEST.01");i++)await Task.Delay(90);
+                Check(form.Attached&&runs==3&&form.Following.Contains("已定位 ZTEST.01")&&form.SimulatedChimes==1,
+                    "恢复后只根据新名单定位并模拟响铃一次 "+form.WatchNote);
+                await core.ExecuteScriptAsync("let r=document.querySelector('tbody tr');r.replaceWith(r.cloneNode(true))");
+                await Task.Delay(1200);
+                Check(form.SimulatedChimes==1&&await core.ExecuteScriptAsync("!!document.querySelector('[data-quill-watch-highlight]')")=="true",
+                    "重绘同一余量只恢复标记，不重播提示音");
+                for(int i=0;i<80&&form.Attached&&!form.Holding;i++)await Task.Delay(90);
+                Check(form.Holding&&runs==4&&form.CoolingDown,"503 等待期尊重服务器更长的时长");
+                Check(other==0&&await core.ExecuteScriptAsync("actions===0&&runs.length===4&&runs[1]-runs[0]>=7000&&runs[2]-runs[1]>=4999&&runs[3]-runs[2]>=4999")=="true",
+                    "只触发核定的查询事件，间隔达标，无选课、表单提交或其他请求");
+                form.CancelWatch(form.ReadId);
+                await Task.Delay(800);
+                Check(!form.Attached&&!form.Holding&&runs==4&&form.SimulatedChimes==1&&form.CoolingDown,"停止后取消自动恢复，不清除冷却期限");
                 form.End();
             }
         }

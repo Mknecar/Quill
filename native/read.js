@@ -12,7 +12,9 @@
       .replace(/[\s*_：:]/g, '')
       .replace(/\((学分|分|人|必填|可选|中文|门|points?|units?)\)/g, '');
   const visible = (e) =>
-    e && e.getClientRects().length && e.ownerDocument.defaultView.getComputedStyle(e).visibility !== 'hidden';
+    e && e.getClientRects().length && !e.closest('[hidden],[aria-hidden=true],[inert]') &&
+    e.ownerDocument.defaultView.getComputedStyle(e).visibility === 'visible' &&
+    (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
   const text = (e) =>
     visible(e) && !e.querySelector('input,textarea,select,[contenteditable=true]')
       ? String(e.innerText || '')
@@ -156,12 +158,25 @@
       out.push(results);
     }
   }
+  // 教务切换页签时可能短暂保留两张表。不要把未选中的表导入当前批次。
+  function inactiveGrid(table) {
+    if (allowed !== 'https://eams.uestc.edu.cn' || !table.matches('#electableLessonList,#electedLessonList')) return false;
+    const panel = table.closest('div.electTabPanel');
+    if (!panel) return false;
+    const tabs = panel.querySelectorAll(':scope > div.electTabsBar > div.electTab');
+    if (!tabs.length) return false;
+    const wanted = table.id === 'electableLessonList' ? '可选课程' : '已选课程';
+    const selected = [...tabs].filter(t => t.classList.contains('electTabSelected'));
+    return selected.length !== 1 || selected[0].getAttribute('aria-selected') === 'false' ||
+      [...tabs].some(t => t !== selected[0] && t.getAttribute('aria-selected') === 'true') ||
+      key(text(selected[0])).replace(/\(\d+\)$/, '') !== wanted;
+  }
   function collect(doc, depth = 0) {
     if (depth > 3 || !remaining || hasLogin(doc) || doc.location.origin !== allowed) return;
     const query = 'table,[role=table],[role=grid]';
     for (const table of doc.querySelectorAll(query)) {
       if (!remaining || out.length >= 12 || chars >= 2600000 || ++visited > 120) return;
-      if (!visible(table) || seen.has(table)) continue;
+      if (!visible(table) || inactiveGrid(table) || seen.has(table)) continue;
       if (table.querySelector('table') && table.tagName === 'TABLE') continue;
       let rows = table.rows
         ? Array.from(table.rows).slice(0, remaining + 10)

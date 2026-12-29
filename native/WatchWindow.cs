@@ -37,10 +37,10 @@ namespace Quill {
             Interval.Items.Add("只看本页变化，不发起查询");
             if(query)foreach(int seconds in new[]{5,15,30})Interval.Items.Add("每 "+seconds+" 秒尝试一次官网查询");
             Interval.SelectedIndex=0;Interval.Enabled=query;
-            Sound=new CheckBox{Text="可定位时响一声",ForeColor=Ui.Ink,Checked=false};
+            Sound=new CheckBox{Text="提示音（30 秒内最多一次）",ForeColor=Ui.Ink,Checked=false};
             Sound.SetBounds(363,287,210,36);
             var explain=Ui.Label(query?
-                "仅在学校允许时选择定时查询。将触发当前筛选下的查询按钮，可能受校方限流。找不到安全的查询按钮时退回只看本页。":
+                "校规允许时才选定时查询。按当前筛选触发查询按钮或表头回车。可核实的列表请求限流或暂时失败时，等待后在原页恢复。":
                 "请用学校页面自己的查询功能更新人数。本页不支持定时查询。",9.5f,false,Ui.Gray);
             explain.SetBounds(25,321,552,50);
             Agree=new CheckBox{Text="我已核对学校规定和关注班次，同意本次跟随方式",Checked=false,ForeColor=Ui.Ink,Font=Ui.Type(10,true)};
@@ -77,7 +77,21 @@ namespace Quill {
         bool sounding,scanning,passiveFallback;
         int delay,watchEpoch,located=-1;
         long lastQuery=-60000,startedAt,holdUntil,lastScan=-2000;
-        DateTime retryAt;
+        WatchBell bell;
+#if QUILL_SILENT_TEST
+        internal int SimulatedChimes;
+#endif
+        void Chime(){
+#if QUILL_SILENT_TEST
+            SimulatedChimes++;
+#else
+            try{System.Media.SystemSounds.Exclamation.Play();}catch{}
+#endif
+        }
+        long retryUntil,fallbackUntil,inspectAt;
+        int failures,previousNotice=-1;
+        bool recovering,limitVisible;
+        long Remaining {get{return Math.Max(0L,Math.Max(retryUntil,fallbackUntil)-monotonic.ElapsedMilliseconds);}}
         void SetupWatch(){
             watchBar=new Panel{Dock=DockStyle.Bottom,Height=76,BackColor=Ui.Soft,Visible=false};
             var buttons=new FlowLayoutPanel{Dock=DockStyle.Right,Width=248,Padding=new Padding(0,12,0,0),WrapContents=false};
@@ -115,7 +129,7 @@ namespace Quill {
             watchEpoch++;
             if(prompt!=null&&!prompt.IsDisposed)prompt.DialogResult=DialogResult.Cancel;
             if(tracking==null)return;
-            tracking=null;watchTimer.Stop();
+            tracking=null;watchTimer.Stop();recovering=false;limitVisible=false;
             string fn=watchFn;watchFn=null;
             var core=browser.IsDisposed?null:browser.CoreWebView2;
             if(core!=null&&access.CanRead(core.Source)&&access.CanRead(watchAddress)){
@@ -145,7 +159,7 @@ namespace Quill {
             ResumePage();
             try{
                 if(!StillHere(ticket)||url!=browser.CoreWebView2.Source)return false;
-                using(var dialog=new WatchConsent(access.ReadOrigin,selected,WatchPolicy.QuerySupported(url)&&DateTime.UtcNow>=retryAt)){
+                using(var dialog=new WatchConsent(access.ReadOrigin,selected,WatchPolicy.QuerySupported(url)&&Remaining==0)){
                     dialog.ShowInTaskbar=false;
                     dialog.Opacity=Opacity;
                     prompt=dialog;
@@ -165,6 +179,7 @@ namespace Quill {
             watchFn=access.Reader(Ui.Resource("watch.js"),url);
             watchAddress=url;tracking=list;
             sounding=sound;delay=seconds;passiveFallback=false;pending=false;
+            bell=new WatchBell();recovering=limitVisible=false;previousNotice=-1;failures=0;inspectAt=0;
             startedAt=monotonic.ElapsedMilliseconds;lastScan=-2000;holdUntil=0;
             watchEpoch++;located=-1;
             tip.Visible=false;watchBar.Visible=true;
@@ -188,24 +203,104 @@ namespace Quill {
                     try{dest=e.Request.Headers.GetHeader("Sec-Fetch-Dest");}catch{}
                     if(WatchPolicy.StaticAsset(dest,e.Request.Uri))return;
                 }
-                if(code==429||code>=500){
-                    var next=DateTime.UtcNow.AddMinutes(1);
-                    try{
-                        string raw=e.Response.Headers.GetHeader("Retry-After");
-                        int sec;DateTimeOffset date;
-                        if(int.TryParse(raw,out sec)&&sec>60)next=DateTime.UtcNow.AddSeconds(sec);
-                        else if(DateTimeOffset.TryParse(raw,out date)&&date.UtcDateTime>next)next=date.UtcDateTime;
-                    }catch{}
-                    if(next>retryAt)retryAt=next;
+                if(code==401||code==403){
+                    EndWatch("学校要求重新认证或拒绝访问。请本人核对后重新读取。");return;
                 }
-                if(tracking!=null||prompt!=null)
-                    EndWatch(code>=500?"学校服务暂不可用，已停止跟随。请稍后核对。":
-                        "学校限制了请求或需要重新认证，已停止跟随。请按学校提示操作。");
+                int seconds=WatchPolicy.RetrySeconds(Header(e.Response.Headers,"Retry-After"),
+                    Header(e.Response.Headers,"Date"),DateTimeOffset.UtcNow);
+                // 与选退课无关的、可确认的同站只读名单请求才允许等候恢复。
+                if(MayRecover()&&WatchPolicy.ListRead(e.Request.Uri,e.Request.Method)&&
+                    (code==429||code==500||code==502||code==504||code==503&&seconds>=0)){
+                    WaitForList(code,seconds);
+                    return;
+                }
+                if(seconds>=0)retryUntil=Math.Max(retryUntil,monotonic.ElapsedMilliseconds+seconds*1000L);
+                else fallbackUntil=Math.Max(fallbackUntil,monotonic.ElapsedMilliseconds+60000L);
+                EndWatch("学校返回 "+code+"，无法确认可以安全重查，已停止跟随。");
             }catch(InvalidOperationException){}catch(System.Runtime.InteropServices.COMException){}
+        }
+        static string Header(CoreWebView2HttpResponseHeaders headers,string field){
+            try{return headers.GetHeader(field);}
+            catch(ArgumentException){return null;}
+            catch(InvalidOperationException){return null;}
+            catch(System.Runtime.InteropServices.COMException){return null;}
+        }
+        bool MayRecover(){
+            return tracking!=null&&delay>0&&!passiveFallback&&StillHere(batch)&&
+                browser.CoreWebView2.Source==watchAddress&&WatchPolicy.QuerySupported(watchAddress);
+        }
+        void WaitForList(int code,int seconds){
+            long now=monotonic.ElapsedMilliseconds;
+            if(seconds>=0)retryUntil=Math.Max(retryUntil,now+seconds*1000L);
+            else if(code==429)fallbackUntil=Math.Max(fallbackUntil,now+60000L);
+            if(code!=429){
+                failures=Math.Min(failures+1,4);
+                int pause=failures==4?60:5<<(failures-1);
+                retryUntil=Math.Max(retryUntil,now+pause*1000L);
+            }
+            // 作废可能晚到的旧脚本回执。恢复只能通过核实后的页面控件，不重发原请求。
+            watchEpoch++;recovering=true;pending=true;inspectAt=0;
+            located=-1;
+            Status(code==429?"学校限制查询，已暂停。":"学校列表暂不可用，已暂停。",
+                "等待期间不查询、不定位。回到前台后自动核对。");
+        }
+        void ObserveLimit(int seconds){
+            if(!MayRecover()){
+                if(seconds<0)fallbackUntil=Math.Max(fallbackUntil,monotonic.ElapsedMilliseconds+60000L);
+                else retryUntil=Math.Max(retryUntil,monotonic.ElapsedMilliseconds+seconds*1000L);
+                EndWatch("学校限制查询，已停止跟随。请按页面提示处理。");return;
+            }
+            if(!recovering)WaitForList(429,seconds);
+            if(!limitVisible||seconds>previousNotice){
+                // 相同静态提示不重复计时。新的明确秒数可以替代默认值，不能缩短校方的响应头期限。
+                if(seconds>=0){
+                    fallbackUntil=0;
+                    retryUntil=Math.Max(retryUntil,monotonic.ElapsedMilliseconds+seconds*1000L);
+                }else if(Remaining==0)fallbackUntil=monotonic.ElapsedMilliseconds+60000L;
+            }
+            previousNotice=seconds;limitVisible=true;
+        }
+        async Task ResumeList(int epoch){
+            if(!MayRecover()||!Active(epoch))return;
+            long now=monotonic.ElapsedMilliseconds;
+            if(now<inspectAt)return;
+            inspectAt=now+650;
+            // 等待期间只检查原页面的提示、焦点和来源，不能把旧位重新标绿。
+            var check=await CheckPage(epoch,"hold");
+            if(check==null)return;
+            if(check.state=="limit")ObserveLimit(check.seconds??-1);
+            else{
+                limitVisible=false;previousNotice=-1;
+                if(Blocked(check))return;
+                if(check.state!="held")throw new InvalidOperationException();
+            }
+            long seconds=(Remaining+999)/1000;
+            if(seconds>0||limitVisible||!DueNow()){
+                Status(seconds>0?"已暂停查询，至少再等 "+seconds+" 秒。":
+                    limitVisible?"仍有学校限流提示，等待解除。":"正在等待原查询间隔。",
+                    "保留本次关注，恢复前不显示旧余量。");return;
+            }
+            if(!Active(epoch))return;
+            await QueryList(epoch,true);
+        }
+        async Task QueryList(int epoch,bool retry){
+            if(!Active(epoch)||!DueNow())return;
+            lastQuery=monotonic.ElapsedMilliseconds;
+            var response=await CheckPage(epoch,retry?"retry":"refresh");
+            lastQuery=monotonic.ElapsedMilliseconds;
+            if(response==null)return;
+            if(response.state=="unsupported"&&!retry){
+                passiveFallback=true;delay=0;lastScan=-2000;
+                Status("仅跟随当前页面",ModeText());return;
+            }
+            if(Blocked(response))return;
+            if(response.state!="queried")throw new InvalidOperationException();
+            recovering=false;pending=true;limitVisible=false;
+            Status("已请求查询，正在等待学校更新表格。","核对新结果后再提示");
         }
         async Task<WatchReply> CheckPage(int epoch,string mode,int index=-1,int left=0){
             if(!Active(epoch))return null;
-            string request=codec.Serialize(new{mode,targets=tracking.Targets,index,left,marked=located,binding=new{id=ReadId,sheet=tracking.Sheet}});
+            string request=codec.Serialize(new{mode,managed=delay>0,targets=tracking.Targets,index,left,marked=located,binding=new{id=ReadId,sheet=tracking.Sheet}});
             string reply=await browser.CoreWebView2.ExecuteScriptAsync(watchFn+"("+request+")");
             if(!Active(epoch))return null;
             if(String.IsNullOrEmpty(reply)||reply.Length>16384)throw new InvalidOperationException();
@@ -222,7 +317,9 @@ namespace Quill {
                     Status("正在等学校更新表格…","等结果确认后再核对，不重复查询");return true;
                 case "changed":
                     Status("表格刚刚变动，正在重新核对。","尚未确认");return true;
-                case "limit":retryAt=DateTime.UtcNow.AddMinutes(1);goto case "unavailable";
+                case "inactive":
+                    Status("当前不在可选课程页。","切回原页签后自动核对，不会代你切页。");return true;
+                case "limit":ObserveLimit(result.seconds??-1);return true;
                 case "unavailable":EndWatch("学校限制查询或服务暂不可用，已停止跟随。请等学校恢复。");return true;
                 case "login":EndWatch("学校需要重新认证，已停止跟随。请本人登录并重新读取。");return true;
                 case "closed":EndWatch("当前轮次未开放或已结束，已停止跟随。");return true;
@@ -259,7 +356,7 @@ namespace Quill {
         })()";
 
         bool DueNow(){
-            return delay>0&&DateTime.UtcNow>=retryAt&&monotonic.ElapsedMilliseconds>=holdUntil&&
+            return delay>0&&Remaining==0&&monotonic.ElapsedMilliseconds>=holdUntil&&
                 WatchPolicy.Due(monotonic.ElapsedMilliseconds,Math.Max(startedAt,lastQuery),delay);
         }
         string ModeText(){
@@ -273,6 +370,7 @@ namespace Quill {
             if(!Active(epoch))return;
             scanning=true;
             try{
+                if(recovering){await ResumeList(epoch);return;}
                 if(!pending&&!DueNow()&&monotonic.ElapsedMilliseconds-lastScan<1200){
                     string changed=await browser.CoreWebView2.ExecuteScriptAsync(access.Reader(Pulse,watchAddress));
                     if(changed!="true"||!Active(epoch))return;
@@ -283,6 +381,7 @@ namespace Quill {
                 pending=sample.state=="pending"||sample.state=="interacting"||sample.state=="changed";
                 if(Blocked(sample))return;
                 if(sample.state!="ok")throw new InvalidOperationException();
+                failures=0;
                 int best=tracking.Best(sample.items);
                 var hit=sample.items.FirstOrDefault(r=>r.index==best);
                 if(best>=0&&(located!=best||sample.markLost)){
@@ -291,12 +390,10 @@ namespace Quill {
                     if(moved.state!="located"||tracking.Best(moved.items)!=best||moved.items.Length!=1||
                         moved.items[0].left!=hit.left)throw new InvalidOperationException();
                     // 刷新可能原样重建整张表。重画高亮，但同一班仍有余量时不重复响铃。
-                    if(located!=best){
-                        holdUntil=monotonic.ElapsedMilliseconds+2500;
-                        if(sounding)try{System.Media.SystemSounds.Exclamation.Play();}catch{}
-                    }
+                    if(located!=best)holdUntil=monotonic.ElapsedMilliseconds+2500;
                     located=best;
                 }else if(best<0&&sample.items.Any(r=>r.index==located))located=-1;
+                if(sounding&&bell.OnReading(best,sample.items,monotonic.ElapsedMilliseconds))Chime();
                 string fraction="本页核对 "+sample.items.Length+"/"+tracking.Targets.Length+" 班";
                 int available=sample.items.Count(x=>x.left>0);
                 string note=best>=0?"已定位 "+tracking.Targets[best].section+"  ·  余 "+hit.left+"  ·  请自行核对并选课":
@@ -308,19 +405,7 @@ namespace Quill {
                     return;
                 }
                 if(!DueNow()||!Active(epoch)||!WatchPolicy.QuerySupported(watchAddress))return;
-                // 单次在途。计时从点击回执开始，不补发后台积压的轮次。
-                lastQuery=monotonic.ElapsedMilliseconds;
-                var response=await CheckPage(epoch,"refresh");
-                lastQuery=monotonic.ElapsedMilliseconds;
-                if(response==null)return;
-                if(response.state=="unsupported"){
-                    passiveFallback=true;delay=0;lastScan=-2000;
-                    Status("仅跟随当前页面",ModeText());return;
-                }
-                if(Blocked(response))return;
-                if(response.state!="queried")throw new InvalidOperationException();
-                pending=true;
-                Status("已请求刷新，正在等待学校更新表格。","核对新结果后再提示");
+                await QueryList(epoch,false);
             }catch{
                 if(epoch==watchEpoch)EndWatch("读取没有完成，已停止跟随。请在学校页面重新核对。");
             }finally{scanning=false;}

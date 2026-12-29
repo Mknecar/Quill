@@ -1223,7 +1223,7 @@
     return (
       title(
         tabs.help,
-        'Quill · 1.7.0 · 独立开发的个人规划工具',
+        'Quill · 1.7.1 · 独立开发的个人规划工具',
         demo ? b('exit-demo', '退出示例', 'exit') : b('demo', '体验虚构示例', 'eye', 'tint')
       ) +
       '<div id="version-controls">' + updateControls() + '</div>' +
